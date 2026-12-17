@@ -81,7 +81,7 @@
   }
 
   // ---------- fala -> item ----------
-  var UNIDADES_QTD = 'unidades?|unid|und|un|pacotes?|pct|caixas?|cx|latas?|garrafas?|vidros?|potes?|sacos?|fardos?|bandejas?|duzias?|itens?|item|vezes|x';
+  var UNIDADES_QTD = 'unidades?|unids?|unds?|uni|un|u|pacotes?|pct|caixas?|cx|latas?|garrafas?|vidros?|potes?|sacos?|fardos?|bandejas?|duzias?|itens?|item|vezes|x';
   function interpretarFala(texto) {
     var original = String(texto || '').trim();
     // o ditado do iPhone às vezes escreve preço como horário ("12h29", "12:29") ou com ponto ("12.29")
