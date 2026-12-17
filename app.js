@@ -61,7 +61,7 @@
       return '<li data-id="' + it.id + '"><div class="nome"><b>' + esc(it.nome) + '</b><span class="sub">' + qtdTxt(it) + ' × ' + precoTxt(it) +
         '</span></div><div class="valor">' + PC.brl(it.qtd * it.preco) + '</div></li>';
     }).join('');
-    var total = estado.lista.reduce(function (s, it) { return s + it.qtd * it.preco; }, 0);
+    var total = estado.lista.reduce(function (s, it) { return s + PC.arred(it.qtd * it.preco); }, 0);
     $('totalLista').textContent = PC.brl(total);
     $('qtdItens').textContent = estado.lista.length;
     $('listaVazia').hidden = estado.lista.length > 0;
@@ -324,12 +324,29 @@
         var cx = cv.getContext('2d'); cx.drawImage(img, 0, 0, cw, ch);
         var d = cx.getImageData(0, 0, cw, ch), px = d.data, hist = new Uint32Array(256), i, g;
         for (i = 0; i < px.length; i += 4) { g = (px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114) | 0; px[i] = g; hist[g]++; }
-        // estica o contraste entre os percentis 2% e 98%
-        var tot = cw * ch, acc = 0, lo = 0, hi = 255;
-        for (i = 0; i < 256; i++) { acc += hist[i]; if (acc > tot * 0.02) { lo = i; break; } }
-        acc = 0; for (i = 255; i >= 0; i--) { acc += hist[i]; if (acc > tot * 0.02) { hi = i; break; } }
-        var amp = Math.max(1, hi - lo);
-        for (i = 0; i < px.length; i += 4) { g = Math.max(0, Math.min(255, ((px[i] - lo) * 255 / amp) | 0)); px[i] = px[i + 1] = px[i + 2] = g; }
+        // remove sombras: divide cada ponto pelo brilho médio da vizinhança (fundo local)
+        var n = cw * ch, cinza = new Float32Array(n), integ = new Float64Array((cw + 1) * (ch + 1)), x, y;
+        for (i = 0; i < n; i++) cinza[i] = px[i * 4];
+        for (y = 0; y < ch; y++) {
+          var somaLinha = 0;
+          for (x = 0; x < cw; x++) {
+            somaLinha += cinza[y * cw + x];
+            integ[(y + 1) * (cw + 1) + x + 1] = integ[y * (cw + 1) + x + 1] + somaLinha;
+          }
+        }
+        var r = Math.max(8, Math.round(Math.min(cw, ch) / 16));
+        for (y = 0; y < ch; y++) {
+          var y0 = Math.max(0, y - r), y1 = Math.min(ch, y + r + 1);
+          for (x = 0; x < cw; x++) {
+            var x0 = Math.max(0, x - r), x1 = Math.min(cw, x + r + 1);
+            var soma = integ[y1 * (cw + 1) + x1] - integ[y0 * (cw + 1) + x1] - integ[y1 * (cw + 1) + x0] + integ[y0 * (cw + 1) + x0];
+            var media = soma / ((x1 - x0) * (y1 - y0)) + 1;
+            g = cinza[y * cw + x] / media;           // ~1 no papel, < 1 nas letras
+            g = (g - 0.55) / 0.4;                     // reforça o contraste
+            g = Math.max(0, Math.min(255, g * 255)) | 0;
+            var k = (y * cw + x) * 4; px[k] = px[k + 1] = px[k + 2] = g;
+          }
+        }
         cx.putImageData(d, 0, 0);
         URL.revokeObjectURL(url);
         ok({ canvas: cv, miniatura: cv.toDataURL('image/jpeg', 0.4) });

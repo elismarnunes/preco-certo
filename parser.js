@@ -166,14 +166,21 @@
   }
 
   // ---------- cupom fiscal (texto OCR) -> itens ----------
-  var UN_CUPOM = 'UN|UND|UNID|KG|KGS|PC|PCS|PCT|CX|LT|L|G|GR|FD|DZ|BD|GF|SC|M|ML|PT|BJ|FR|EMB|BDJ|CJ|TB|VD|SAC|RL';
+  var UN_CUPOM = 'UNID|UND|UN|KG|KB|K6|KGS|KGS|PC|PCS|PCT|CX|LT|L|G|GR|FD|DZ|BD|GF|SC|M|ML|PT|BJ|FR|EMB|BDJ|CJ|TB|VD|SAC|RL';
   var PALAVRAS_TOTAIS = /(total|subtotal|desconto|desc\.?\s|acrescimo|troco|dinheiro|cartao|credito|debito|pix|pago|pagar|pagamento|forma|tributos|lei\s*12|ibpt|cpf|cnpj|consumidor|nfc|chave|protocolo|serie|emissao|qtd\.?\s*total|itens)/i;
+  // entre quantidade e preço unitário precisa haver unidade, "x" ou espaço (evita ler "67,98" como "6" + "7,98")
   var RE_ITEM = new RegExp(
-    '(\\d+(?:[.,]\\d{1,3})?)\\s*(' + UN_CUPOM + ')?\\.?\\s*[xX×*]?\\s*(\\d+[.,]\\d{2,3})\\s+[xX×*=]?\\s*(\\d+[.,]\\d{2})\\s*(?:[A-Z]{0,2}\\d{0,2}%?)?\\s*$', 'i');
+    '(\\d+(?:[.,]\\d{1,3})?)(?:\\s*([A-Za-z]{1,5})\\.?\\s*[xX×*—–=-]?\\s*|\\s*[xX×*—–=-]\\s*|\\s+)(\\d+[.,]\\d{2,3})\\s+[xX×*=]?\\s*(\\d+[.,]\\d{2})\\s*(?:[A-Z]{0,2}\\d{0,2}%?)?\\s*$', 'i');
 
   // linha sem o valor total (OCR perdeu): "1 UN X 2,49"
   var RE_ITEM_SEM_TOTAL = new RegExp('(\\d+(?:[.,]\\d{1,3})?)\\s*(' + UN_CUPOM + ')\\.?\\s*[xX×*]\\s*(\\d+[.,]\\d{2,3})\\s*$', 'i');
 
+  function normalizarUn(u, q) {
+    u = String(u || '').toUpperCase();
+    if (/^K/.test(u) || (!u && !Number.isInteger(q))) return 'KG';
+    if (!u || /^U/.test(u)) return 'UN';
+    return u;
+  }
   function consistente(m) {
     var q = num(m[1]), u = num(m[3]), t = num(m[4]);
     return Math.abs(q * u - t) <= 0.02 + t * 0.002;
@@ -208,7 +215,7 @@
   }
   function limparDescricao(d) {
     return d
-      .replace(/^\s*\d{1,4}\s+/, '')            // nº do item
+      .replace(/^\s*(?:\d{1,3}|\d{5,})\s+/, '')   // nº do item ou código curto
       .split(' ').filter(function (w) { return (w.match(/\d/g) || []).length < 6; }).join(' ') // código EAN/interno (mesmo com erro de leitura)
       .replace(/^\s*\d{1,4}\s+/, '')
       .replace(/[^\wÀ-ÿ%.,/\- ]/g, ' ')
@@ -267,10 +274,10 @@
         if (!(Math.abs(qtd * unit - total) <= 0.02 + total * 0.002)) {
           var q2 = unit > 0 ? total / unit : 0;
           if (unit > 0 && Math.abs(q2 - Math.round(q2)) < 0.01 && Math.round(q2) > 0) qtd = Math.round(q2);
-          else if (unit > 0 && m[2] && /kg/i.test(m[2])) qtd = Math.round(q2 * 1000) / 1000;
+          else if (unit > 0 && m[2] && /^k/i.test(m[2])) qtd = Math.round(q2 * 1000) / 1000;
         }
         itens.push({
-          n: nItem, desc: desc || 'Item ' + (itens.length + 1), qtd: qtd, un: (m[2] || 'UN').toUpperCase(),
+          n: nItem, desc: desc || 'Item ' + (itens.length + 1), qtd: qtd, un: normalizarUn(m[2], qtd),
           unit: arred(unit), total: arred(total), desconto: 0,
           conferir: !!m.semTotal || !(Math.abs(qtd * unit - total) <= 0.02 + total * 0.002)
         });
@@ -426,7 +433,7 @@
       });
     }
 
-    var totalLista = arred(lista.reduce(function (s, li) { return s + (Number(li.qtd) || 0) * (Number(li.preco) || 0); }, 0));
+    var totalLista = arred(lista.reduce(function (s, li) { return s + arred((Number(li.qtd) || 0) * (Number(li.preco) || 0)); }, 0));
     var descItens = arred(itensC.reduce(function (s, it) { return s + (Number(it.desconto) || 0); }, 0));
     var descGeralSemItem = arred(Math.max(0, (Number(cupom && cupom.desconto) || 0) - descItens));
 
