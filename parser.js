@@ -84,7 +84,11 @@
   var UNIDADES_QTD = 'unidades?|unid|und|un|pacotes?|pct|caixas?|cx|latas?|garrafas?|vidros?|potes?|sacos?|fardos?|bandejas?|duzias?|itens?|item|vezes|x';
   function interpretarFala(texto) {
     var original = String(texto || '').trim();
-    var t = extensoParaDigitos(original)
+    // o ditado do iPhone às vezes escreve preço como horário ("12h29", "12:29") ou com ponto ("12.29")
+    var t = extensoParaDigitos(original
+        .replace(/(\d{1,4})\s*(?:h|:)\s*(\d{2})(?:\s*min(?:utos?)?)?\b/gi, '$1,$2')
+        .replace(/(\d{1,4})\s*h(?:oras?)?\b/gi, '$1,00')
+        .replace(/(\d)\.(\d{2})(?!\d)/g, '$1,$2'))
       .replace(/(\d)\s*,\s*(\d)/g, '$1,$2')
       .replace(/(\d)\s+ponto\s+(\d)/g, '$1,$2')
       .replace(/(\d)\s+virgula\s+(\d)/g, '$1,$2')
@@ -104,7 +108,7 @@
     else if ((m = t.match(/(\d+)\s*(?:reais|real)(?:\s*(?:e|com)?\s*(\d{1,2})\b(?:\s*centavos?)?)?/))) {
       preco = parseInt(m[1], 10) + (m[2] ? parseInt(m[2], 10) / 100 : 0); tirar(m);
     }
-    else if ((m = t.match(/(?:preco|valor|custa|custando|por|a)\s+(\d+[.,]\d{1,2})\b/))) { preco = num(m[1]); tirar(m); }
+    else if ((m = t.match(/\b(?:preco|valor|custa|custando|por|a)\s+(\d+[.,]\d{1,2})\b/))) { preco = num(m[1]); tirar(m); }
     else if ((m = t.match(/(\d+,\d{1,2})\b(?![\s\S]*\d+,\d{1,2}\b)/))) { preco = num(m[1]); tirar(m); }
     // "9 e 89", "9 e 89 centavos" (nove e oitenta e nove)
     else if ((m = t.match(/(\d+)\s+e\s+(\d{2})\b(?:\s*centavos?)?(?!\s*(?:g|gr|gramas?|kg|quilos?|kilos?|ml|l|litros?)\b)/))) {
