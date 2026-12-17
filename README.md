@@ -7,6 +7,8 @@ Funciona em Android e iPhone, sem loja de apps. Depois da primeira abertura, fun
 1. **Lista**: toque no microfone e diga, por exemplo: *"arroz tio joão, 2 unidades, 25,90"*.
    - Também entende: *"três pacotes de feijão vinte e cinco reais e noventa"*, *"leite quantidade 12 preço 4,59"*,
      *"detergente 2 e 49"*.
+   - Preço: *"nove reais e oitenta e nove centavos"*, *"nove reais e oitenta e nove"*, *"nove e oitenta e nove"*, *"nove oitenta e nove"*, *"R$ 9,89"*.
+   - Quantidade: *"2 unidades"*, *"duas latas"*, *"quantidade 2"*; pode falar antes ou depois do nome e do preço.
    - **Por peso**: *"banana maçã, 260 gramas, 9,98"* vira 0,260 kg × R$ 9,98/kg = R$ 2,59.
      Também: *"tomate 1,5 kg 6,99"*, *"batata meio quilo 5,49"*, *"carne 1 quilo e 200 39,90"*.
    - Produto embalado com peso no nome (café 500 g, arroz 5 kg): diga a quantidade de pacotes,

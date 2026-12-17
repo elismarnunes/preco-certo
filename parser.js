@@ -94,26 +94,34 @@
     function tirar(m) { if (m) { removidos.push(m[0]); t = t.replace(m[0], ' '); } }
     var m;
 
-    // preço
+    // 1) quantidade dita com palavra: "quantidade 2", "2 unidades", "duas latas"
+    if ((m = t.match(/(?:quantidade|qtd|qtde)\s*(?:de\s*)?(\d+(?:[.,]\d+)?)/))) { qtd = num(m[1]); tirar(m); }
+    else if ((m = t.match(new RegExp('(\\d+(?:[.,]\\d+)?)\\s*(?:' + UNIDADES_QTD + ')\\b')))) { qtd = num(m[1]); tirar(m); }
+
+    // 2) preço
     if ((m = t.match(/r\s?\$\s*(\d+(?:[.,]\d{1,2})?)/))) { preco = num(m[1]); tirar(m); }
-    else if ((m = t.match(/(\d+)\s*(?:reais|real)(?:\s*(?:e|com)\s*(\d{1,2})(?:\s*centavos?)?)?/))) {
+    // "9 reais e 89 centavos", "9 reais e 89", "9 reais 89", "9 reais"
+    else if ((m = t.match(/(\d+)\s*(?:reais|real)(?:\s*(?:e|com)?\s*(\d{1,2})\b(?:\s*centavos?)?)?/))) {
       preco = parseInt(m[1], 10) + (m[2] ? parseInt(m[2], 10) / 100 : 0); tirar(m);
     }
-    else if ((m = t.match(/(\d{1,2})\s*centavos?/))) { preco = parseInt(m[1], 10) / 100; tirar(m); }
     else if ((m = t.match(/(?:preco|valor|custa|custando|por|a)\s+(\d+[.,]\d{1,2})\b/))) { preco = num(m[1]); tirar(m); }
-    else if ((m = t.match(/(\d+)\s+e\s+(\d{2})\s*$/))) { preco = parseInt(m[1], 10) + parseInt(m[2], 10) / 100; tirar(m); }
-    else {
-      var todos = t.match(/\d+,\d{1,2}\b/g);
-      if (todos) { var ult = todos[todos.length - 1]; preco = num(ult); t = t.replace(new RegExp(ult.replace(/[.,]/g, '\\$&') + '(?!.*' + ult.replace(/[.,]/g, '\\$&') + ')'), ' '); }
+    else if ((m = t.match(/(\d+,\d{1,2})\b(?![\s\S]*\d+,\d{1,2}\b)/))) { preco = num(m[1]); tirar(m); }
+    // "9 e 89", "9 e 89 centavos" (nove e oitenta e nove)
+    else if ((m = t.match(/(\d+)\s+e\s+(\d{2})\b(?:\s*centavos?)?(?!\s*(?:g|gr|gramas?|kg|quilos?|kilos?|ml|l|litros?)\b)/))) {
+      preco = parseInt(m[1], 10) + parseInt(m[2], 10) / 100; tirar(m);
     }
+    // "9 89" (nove oitenta e nove)
+    else if ((m = t.match(/(\d+)\s+(\d{2})\b(?:\s*centavos?)?(?!\s*(?:g|gr|gramas?|kg|quilos?|kilos?|ml|l|litros?|unidades?|un)\b)(?![.,]\d)/))) {
+      preco = parseInt(m[1], 10) + parseInt(m[2], 10) / 100; tirar(m);
+    }
+    else if ((m = t.match(/(\d{1,2})\s*centavos?/))) { preco = parseInt(m[1], 10) / 100; tirar(m); }
     if (preco !== null && /\b(o|por|cada)\s*(quilo|kilo|kg)\b/.test(t)) {
       porPeso = true; t = t.replace(/\b(o|por|cada)\s*(quilo|kilo|kg)\b/, ' ');
     }
 
-    // quantidade
-    if ((m = t.match(/(?:quantidade|qtd|qtde)\s*(?:de\s*)?(\d+(?:[.,]\d+)?)/))) { qtd = num(m[1]); tirar(m); }
-    else if ((m = t.match(new RegExp('(\\d+(?:[.,]\\d+)?)\\s*(?:' + UNIDADES_QTD + ')\\b')))) { qtd = num(m[1]); tirar(m); }
-    // peso: gramas sempre viram quantidade em kg (260g -> 0,260);
+    // 3) peso ou número no começo
+    if (qtd !== null) { /* já definida */ }
+    // gramas sempre viram quantidade em kg (260g -> 0,260);
     // kg vira quantidade se tiver decimal (1,250 kg), "meio quilo", ou se disse "o quilo"
     else if ((m = t.match(/(\d+(?:[.,]\d+)?)\s*(?:g|gr|gramas?)\b/))) { qtd = num(m[1]) / 1000; porPeso = true; tirar(m); }
     else if ((m = t.match(/\bmeio\s*(?:kg|quilos?|kilos?)\b/))) { qtd = 0.5; porPeso = true; tirar(m); }
