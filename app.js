@@ -193,7 +193,7 @@
   function encerrarSessao(s, erro) {
     if (!s || s.fim) return;
     s.fim = true;
-    clearTimeout(s.tSilencio); clearTimeout(s.tLimite); clearTimeout(s.tInicio);
+    clearTimeout(s.tSilencio); clearTimeout(s.tLimite); clearTimeout(s.tInicio); clearTimeout(s.tBip);
     try { s.rec.stop(); } catch (e) { /* ignora */ }
     // se o navegador não avisar o fim, força a liberação logo depois
     setTimeout(function () { if (recAtivo && s.rec === recUnico && !sessao) { try { s.rec.abort(); } catch (e) { /* ignora */ } } }, 800);
@@ -205,7 +205,11 @@
       $('ouvindo').hidden = false; $('ouvindo').textContent = '“' + texto + '”';
       ultimoAdicionado = null;
       processarFrase(texto);
-      if (IOS) recarregarVoz(null, 900);
+      if (IOS) { try { s.rec.abort(); } catch (e) { /* ignora */ } recarregarVoz(null, 1500); }
+    } else if (IOS && s.semBip) {
+      try { s.rec.abort(); } catch (e) { /* ignora */ }
+      $('ouvindo').hidden = true;
+      recarregarVoz('O microfone não abriu (sem bip). Toque no 🎤 e fale de novo.', 400);
     } else if (IOS && s.iniciou && !s.nRes && (!erro || erro === 'aborted' || erro === 'no-speech')) {
       recarregarVoz('A voz travou e foi reativada. Toque no microfone e fale de novo.', 0);
     } else {
@@ -242,7 +246,7 @@
     var d; try { d = JSON.parse(sessionStorage.getItem('pc:voz')); sessionStorage.removeItem('pc:voz'); } catch (e) { d = null; }
     if (!d) return;
     $('fNome').value = d.fNome || ''; $('fQtd').value = d.fQtd || '1'; $('fPreco').value = d.fPreco || '';
-    if (d.ouvindo) { $('ouvindo').hidden = false; $('ouvindo').textContent = d.ouvindo; }
+    if (d.ouvindo && d.ouvindo.charAt(0) === '“') { $('ouvindo').hidden = false; $('ouvindo').textContent = d.ouvindo; }
     if (d.y) window.scrollTo(0, d.y);
     var it = d.ultimo && estado.lista.find(function (x) { return x.id === d.ultimo; });
     if (it) avisoAdicionado(it);
@@ -255,13 +259,17 @@
     if (sessao) { encerrarSessao(sessao); return; }   // 2º toque: termina e registra
     verificarVozLocal();
     var s = sessao = { texto: '', fim: false, iniciou: false, nRes: 0 };
-    $('btnFalar').classList.add('gravando'); $('ouvindo').hidden = false; $('ouvindo').textContent = 'Ouvindo…'; diag('');
+    $('btnFalar').classList.add('gravando'); $('ouvindo').hidden = false; $('ouvindo').textContent = IOS ? 'Aguarde o bip…' : 'Ouvindo…'; diag('');
     liberarMicrofone().then(function () {
       if (s.fim) return;
       var rec;
       try { rec = s.rec = obterRec(); } catch (e) { s.rec = {}; encerrarSessao(s, 'indisponivel'); return; }
       rec.onstart = function () { recAtivo = true; s.iniciou = true; };
-      rec.onaudiostart = function () { recAtivo = true; s.iniciou = true; };
+      rec.onaudiostart = function () {
+        recAtivo = true; s.iniciou = true; s.audio = true;
+        try { localStorage.setItem('pc:audiostart', '1'); } catch (e) { /* ignora */ }
+        if (!s.nRes && !s.fim) $('ouvindo').textContent = 'Pode falar! 🎤';
+      };
       rec.onresult = function (ev) {
         if (s.fim) return;
         s.nRes++;
@@ -278,6 +286,10 @@
       s.tLimite = setTimeout(function () { encerrarSessao(s); }, 15000);
       // microfone não abriu em 4 s: desiste desta tentativa
       s.tInicio = setTimeout(function () { if (!s.iniciou && !s.nRes) { recUnico = null; encerrarSessao(s); } }, 4000);
+      // iPhone: quando funciona, o microfone abre (bip) em menos de 1 s. Sem bip em 3 s = travou:
+      // recarrega na hora, em vez de deixar a pessoa falando para o nada.
+      var avisaAudio = false; try { avisaAudio = localStorage.getItem('pc:audiostart') === '1'; } catch (e) { /* ignora */ }
+      if (IOS && avisaAudio) s.tBip = setTimeout(function () { if (!s.fim && !s.audio && !s.nRes) { s.semBip = true; encerrarSessao(s); } }, 3000);
       try { rec.start(); recAtivo = true; }
       catch (e) {
         // objeto preso: cria outro, copia os tratadores e tenta mais uma vez
