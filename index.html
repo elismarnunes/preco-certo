@@ -16,8 +16,12 @@
 </head>
 <body>
 <header class="topo">
-  <h1>Preço Certo <small class="versao">v12</small></h1>
+  <h1>Preço Certo <small class="versao">v13</small></h1>
   <button id="btnNova" class="btn-texto" type="button">Nova compra</button>
+  <div id="barraTotal" class="barra-total">
+    <button id="btnLoja" class="loja" type="button"><span id="nomeLoja">🏪 Toque para informar o local</span></button>
+    <div class="total-grande"><small id="qtdItensTopo">0 itens</small><b id="totalTopo">R$ 0,00</b></div>
+  </div>
 </header>
 
 <main>
@@ -71,9 +75,10 @@
         <label class="btn">📷 Fotografar
           <input id="inCamera" type="file" accept="image/*" capture="environment" hidden>
         </label>
-        <label class="btn-sec">🖼️ Da galeria
+        <label class="btn-sec">🖼️ Galeria
           <input id="inGaleria" type="file" accept="image/*" multiple hidden>
         </label>
+        <button id="btnExcluirCupom" class="btn-sec perigo" type="button" disabled>🗑️ Excluir</button>
       </div>
       <div id="progresso" class="progresso" hidden>
         <div class="barra"><span id="barra"></span></div>
@@ -101,7 +106,6 @@
       <textarea id="textoCupom" rows="10" spellcheck="false" placeholder="O texto lido aparece aqui. Também pode colar ou digitar."></textarea>
       <div class="botoes">
         <button id="btnReler" class="btn-sec" type="button">Interpretar texto</button>
-        <button id="btnLimparCupom" class="btn-texto perigo" type="button">Apagar cupom</button>
       </div>
     </details>
   </section>
@@ -111,12 +115,32 @@
     <h2 id="t-res">Conferência</h2>
     <div id="resultado"></div>
   </section>
+
+  <!-- ===== HISTÓRICO ===== -->
+  <section id="tab-historico" class="aba" aria-labelledby="t-hist">
+    <div id="histLista">
+      <h2 id="t-hist">Histórico de compras</h2>
+      <p class="dica">Cada compra é guardada aqui quando você toca em Conferir.</p>
+      <ul id="historico" class="lista hist"></ul>
+      <p id="histVazio" class="vazio">Nenhuma compra conferida ainda.</p>
+    </div>
+    <div id="histDetalhe" hidden>
+      <div class="botoes topo-detalhe">
+        <button id="btnHistVoltar" class="btn-sec" type="button">← Voltar</button>
+        <button id="btnHistExcluir" class="btn-sec perigo" type="button">🗑️ Excluir</button>
+      </div>
+      <h2 id="histTitulo"></h2>
+      <p id="histData" class="dica"></p>
+      <div id="histResultado"></div>
+    </div>
+  </section>
 </main>
 
 <nav class="abas" role="tablist">
   <button role="tab" data-aba="lista" class="ativa" type="button"><span>🛒</span>Lista</button>
   <button role="tab" data-aba="cupom" type="button"><span>🧾</span>Cupom</button>
   <button role="tab" data-aba="resultado" type="button"><span>✅</span>Conferir</button>
+  <button role="tab" data-aba="historico" type="button"><span>📅</span>Histórico</button>
 </nav>
 
 <!-- editar item da lista -->
@@ -168,6 +192,33 @@
       <span class="espaco"></span>
       <button value="cancelar" class="btn-sec">Cancelar</button>
       <button value="salvar" class="btn">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- nova compra / nome do local -->
+<dialog id="dlgNova">
+  <form method="dialog" class="dlg">
+    <h3 id="novaTitulo">Nova compra</h3>
+    <p id="novaAviso" class="dica" hidden></p>
+    <label class="campo">Nome do estabelecimento<input id="nLoja" type="text" placeholder="ex.: Supermercado Bom Preço" autocomplete="off"></label>
+    <div class="botoes">
+      <span class="espaco"></span>
+      <button value="cancelar" class="btn-sec" formnovalidate>Cancelar</button>
+      <button value="ok" class="btn" id="novaOk">Iniciar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- confirmação -->
+<dialog id="dlgConfirma">
+  <form method="dialog" class="dlg">
+    <h3 id="cfTitulo">Confirmar</h3>
+    <p id="cfTexto"></p>
+    <div class="botoes">
+      <span class="espaco"></span>
+      <button value="cancelar" class="btn-sec">Cancelar</button>
+      <button value="ok" class="btn btn-perigo" id="cfOk">Excluir</button>
     </div>
   </form>
 </dialog>

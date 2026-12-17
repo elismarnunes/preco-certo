@@ -9,10 +9,11 @@
   function carregar() {
     try {
       var s = JSON.parse(localStorage.getItem(CHAVE));
-      if (s && Array.isArray(s.lista)) return Object.assign({ cupom: null, texto: '', vinculos: {} }, s);
+      if (s && Array.isArray(s.lista)) return Object.assign({ id: novoId(), loja: '', cupom: null, texto: '', vinculos: {} }, s);
     } catch (e) { /* ignora */ }
-    return { lista: [], cupom: null, texto: '', vinculos: {} };
+    return novaCompra('');
   }
+  function novaCompra(loja) { return { id: novoId(), loja: loja || '', inicio: new Date().toISOString(), lista: [], cupom: null, texto: '', vinculos: {} }; }
   function salvar() { try { localStorage.setItem(CHAVE, JSON.stringify(estado)); } catch (e) { toast('Não foi possível salvar no aparelho.'); } }
   function novoId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -26,7 +27,9 @@
   function irPara(aba) {
     botoesAba.forEach(function (b) { b.classList.toggle('ativa', b.dataset.aba === aba); });
     document.querySelectorAll('.aba').forEach(function (s) { s.classList.toggle('ativa', s.id === 'tab-' + aba); });
-    if (aba === 'resultado') renderResultado();
+    if (aba === 'resultado') renderResultado(true);
+    if (aba === 'historico') { mostrarHistLista(); renderHistorico(); }
+    $('barraTotal').hidden = aba !== 'lista';
     window.scrollTo(0, 0);
   }
   botoesAba.forEach(function (b) { b.addEventListener('click', function () { irPara(b.dataset.aba); }); });
@@ -40,6 +43,16 @@
     $('toast').hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { $('toast').hidden = true; }, acao ? 6000 : 3000);
+  }
+
+  // ---------- confirmação ----------
+  function confirmar(titulo, texto, botao) {
+    return new Promise(function (ok) {
+      var dlg = $('dlgConfirma');
+      $('cfTitulo').textContent = titulo; $('cfTexto').textContent = texto; $('cfOk').textContent = botao || 'Excluir';
+      dlg.onclose = function () { ok(dlg.returnValue === 'ok'); };
+      dlg.returnValue = ''; dlg.showModal();
+    });
   }
 
   // ---------- lista ----------
@@ -63,6 +76,9 @@
     }).join('');
     var total = estado.lista.reduce(function (s, it) { return s + PC.arred(it.qtd * it.preco); }, 0);
     $('totalLista').textContent = PC.brl(total);
+    $('totalTopo').textContent = PC.brl(total);
+    $('qtdItensTopo').textContent = estado.lista.length + (estado.lista.length === 1 ? ' item · total' : ' itens · total');
+    $('nomeLoja').textContent = '🏪 ' + (estado.loja || 'Toque para informar o local');
     $('qtdItens').textContent = estado.lista.length;
     $('listaVazia').hidden = estado.lista.length > 0;
   }
@@ -448,15 +464,18 @@
     salvar(); renderCupom();
   }
   $('btnReler').addEventListener('click', function () { interpretarTexto(); toast(estado.cupom.itens.length + ' itens encontrados.'); });
-  $('btnLimparCupom').addEventListener('click', function () {
-    if (!confirm('Apagar o cupom lido?')) return;
-    estado.cupom = null; estado.texto = ''; estado.vinculos = {};
-    $('textoCupom').value = ''; $('miniaturas').innerHTML = ''; $('progresso').hidden = true;
-    salvar(); renderCupom();
+  $('btnExcluirCupom').addEventListener('click', function () {
+    confirmar('Excluir cupom?', 'O cupom lido será apagado. A sua lista de produtos continua.', 'Excluir').then(function (sim) {
+      if (!sim) return;
+      estado.cupom = null; estado.texto = ''; estado.vinculos = {};
+      $('textoCupom').value = ''; $('miniaturas').innerHTML = ''; $('progresso').hidden = true;
+      salvar(); renderCupom(); toast('Cupom excluído.');
+    });
   });
 
   function renderCupom() {
     var c = estado.cupom;
+    $('btnExcluirCupom').disabled = !(c || (estado.texto || '').trim());
     $('cupomDados').hidden = !c;
     if (!c) return;
     $('cBruto').value = dec(c.bruto); $('cDesc').value = dec(c.desconto); $('cPago').value = dec(c.pago);
@@ -506,11 +525,15 @@
   // ---------- resultado ----------
   var ultimoResultado = null;
   function selo(cls, txt) { return '<span class="selo s-' + cls + '">' + txt + '</span>'; }
-  function renderResultado() {
+  function renderResultado(conferiu) {
     var el = $('resultado');
     if (!estado.lista.length) { el.innerHTML = '<p class="vazio">Monte sua lista na aba 🛒 Lista primeiro.</p>'; return; }
     if (!estado.cupom || !estado.cupom.itens.length) { el.innerHTML = '<p class="vazio">Leia o cupom fiscal na aba 🧾 Cupom para comparar.</p>'; return; }
     var r = ultimoResultado = PC.comparar(estado.lista, estado.cupom, estado.vinculos);
+    el.innerHTML = htmlResultado(r, true);
+    guardarNoHistorico(r, conferiu);
+  }
+  function htmlResultado(r, interativo) {
     var h = '';
 
     // 1) total geral
@@ -575,8 +598,80 @@
     var problemas = r.linhas.filter(function (l) { return l.status === 'problema'; }).length;
     h = (problemas ? '<div class="veredito v-ruim">' + problemas + ' produto(s) com diferença. Leve o cupom ao atendimento.</div>'
       : '<div class="veredito v-ok">Nenhuma diferença de preço ou quantidade nos produtos encontrados.</div>') + h;
-    el.innerHTML = h;
+    if (!interativo) h = h.replace(/<button class="link"[^>]*data-vinc[^>]*>[^<]*<\/button>/g, '');
+    return h;
   }
+
+  // ---------- histórico ----------
+  var CHAVE_HIST = 'precocerto:historico';
+  function lerHistorico() { try { return JSON.parse(localStorage.getItem(CHAVE_HIST)) || []; } catch (e) { return []; } }
+  function gravarHistorico(h) {
+    try { localStorage.setItem(CHAVE_HIST, JSON.stringify(h)); }
+    catch (e) { toast('Memória cheia: exclua compras antigas do histórico.'); }
+  }
+  function guardarNoHistorico(r, conferiu) {
+    var h = lerHistorico(), i = h.findIndex(function (x) { return x.id === estado.id; });
+    var antigo = i >= 0 ? h[i] : null;
+    var cupom = Object.assign({}, estado.cupom);
+    var reg = {
+      id: estado.id, loja: estado.loja || '',
+      // data = momento em que tocou em Conferir (atualiza a cada nova conferência)
+      data: conferiu || !antigo ? new Date().toISOString() : antigo.data,
+      totalLista: r.totalLista, pago: r.pago, difTotal: r.difTotal, totalStatus: r.totalStatus,
+      problemas: r.linhas.filter(function (l) { return l.status === 'problema'; }).length,
+      nItens: estado.lista.length,
+      lista: estado.lista, cupom: cupom, vinculos: estado.vinculos
+    };
+    if (i >= 0) h.splice(i, 1);
+    h.unshift(reg);
+    gravarHistorico(h);
+  }
+  function fmtData(iso) {
+    var d = new Date(iso);
+    return d.toLocaleDateString('pt-BR') + ' às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  }
+  function seloHist(x) {
+    if (x.problemas) return selo('ruim', x.problemas + ' diferença' + (x.problemas > 1 ? 's' : ''));
+    if (x.totalStatus === 'pagou-mais') return selo('ruim', 'Pagou ' + PC.brl(x.difTotal) + ' a mais');
+    return selo('ok', 'Tudo certo');
+  }
+  function renderHistorico() {
+    var h = lerHistorico();
+    $('histVazio').hidden = h.length > 0;
+    $('historico').innerHTML = h.map(function (x) {
+      return '<li data-hid="' + esc(x.id) + '"><div class="nome"><b>' + esc(x.loja || 'Local não informado') + '</b>' +
+        '<span class="data">' + fmtData(x.data) + ' · ' + x.nItens + (x.nItens === 1 ? ' item' : ' itens') + '</span>' +
+        '<span class="sub">Lista ' + PC.brl(x.totalLista) + ' · Pago ' + PC.brl(x.pago) + '</span></div>' +
+        '<div class="valores">' + seloHist(x) + '</div>' +
+        '<button class="lixo" type="button" data-excluir="' + esc(x.id) + '" aria-label="Excluir">🗑️</button></li>';
+    }).join('');
+  }
+  var histAberto = null;
+  function mostrarHistLista() { $('histLista').hidden = false; $('histDetalhe').hidden = true; histAberto = null; }
+  function abrirHist(id) {
+    var x = lerHistorico().find(function (y) { return y.id === id; }); if (!x) return;
+    histAberto = id;
+    $('histTitulo').textContent = x.loja || 'Local não informado';
+    $('histData').textContent = 'Conferido em ' + fmtData(x.data);
+    $('histResultado').innerHTML = htmlResultado(PC.comparar(x.lista, x.cupom, x.vinculos), false);
+    $('histLista').hidden = true; $('histDetalhe').hidden = false; window.scrollTo(0, 0);
+  }
+  function excluirHist(id) {
+    var x = lerHistorico().find(function (y) { return y.id === id; }); if (!x) return;
+    confirmar('Excluir do histórico?', 'A compra de ' + (x.loja || 'local não informado') + ' em ' + fmtData(x.data) + ' será apagada do histórico.', 'Excluir')
+      .then(function (sim) {
+        if (!sim) return;
+        gravarHistorico(lerHistorico().filter(function (y) { return y.id !== id; }));
+        mostrarHistLista(); renderHistorico(); toast('Compra excluída do histórico.');
+      });
+  }
+  $('historico').addEventListener('click', function (e) {
+    var del = e.target.closest('[data-excluir]');
+    if (del) { excluirHist(del.dataset.excluir); return; }
+    var li = e.target.closest('li[data-hid]'); if (li) abrirHist(li.dataset.hid);
+  });
+  $('btnHistVoltar').addEventListener('click', mostrarHistLista);
+  $('btnHistExcluir').addEventListener('click', function () { if (histAberto) excluirHist(histAberto); });
   function passo(num, titulo, corpo) {
     return '<div class="passo"><h3><span class="n">' + num + '</span>' + titulo + '</h3><div class="corpo">' + corpo + '</div></div>';
   }
@@ -604,18 +699,43 @@
         if (chave && l.lista.id !== li.id && l.idxCupom >= 0 && ultimoResultado.grupos[l.idxCupom].chave === chave) estado.vinculos[l.lista.id] = '';
       });
       estado.vinculos[li.id] = chave;
-      salvar(); renderResultado();
+      salvar(); renderResultado(false);
     };
     dlg.showModal();
   });
 
   // ---------- nova compra ----------
-  $('btnNova').addEventListener('click', function () {
-    if ((estado.lista.length || estado.cupom) && !confirm('Começar uma nova compra? A lista e o cupom atuais serão apagados.')) return;
-    estado = { lista: [], cupom: null, texto: '', vinculos: {} };
-    $('textoCupom').value = ''; $('miniaturas').innerHTML = ''; $('progresso').hidden = true;
-    salvar(); renderLista(); renderCupom(); irPara('lista');
-  });
+  function abrirDlgLoja(nova) {
+    var dlg = $('dlgNova');
+    $('novaTitulo').textContent = nova ? 'Nova compra' : 'Local da compra';
+    $('novaOk').textContent = nova ? 'Iniciar' : 'Salvar';
+    var temDados = estado.lista.length || estado.cupom;
+    var jaNoHist = lerHistorico().some(function (x) { return x.id === estado.id; });
+    $('novaAviso').hidden = !(nova && temDados);
+    $('novaAviso').textContent = jaNoHist ? 'A compra atual já está salva no Histórico. A lista e o cupom vão ser limpos.'
+      : 'Atenção: a compra atual ainda não foi conferida e vai ser apagada. Para guardá-la, cancele e toque em Conferir.';
+    $('nLoja').value = nova ? '' : (estado.loja || '');
+    dlg.returnValue = '';
+    dlg.onclose = function () {
+      if (dlg.returnValue !== 'ok') return;
+      var loja = $('nLoja').value.trim();
+      if (nova) {
+        estado = novaCompra(loja);
+        $('textoCupom').value = ''; $('miniaturas').innerHTML = ''; $('progresso').hidden = true;
+        salvar(); renderLista(); renderCupom(); irPara('lista');
+        toast(loja ? 'Nova compra em ' + loja + '.' : 'Nova compra iniciada.');
+      } else {
+        estado.loja = loja; salvar(); renderLista();
+        // atualiza o nome também no histórico
+        var h = lerHistorico(), x = h.find(function (y) { return y.id === estado.id; });
+        if (x) { x.loja = loja; gravarHistorico(h); }
+      }
+    };
+    dlg.showModal();
+    setTimeout(function () { $('nLoja').focus(); }, 50);
+  }
+  $('btnNova').addEventListener('click', function () { abrirDlgLoja(true); });
+  $('btnLoja').addEventListener('click', function () { abrirDlgLoja(false); });
 
   // ---------- tela fixa, sem zoom ----------
   ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (ev) {

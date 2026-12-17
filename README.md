@@ -24,6 +24,14 @@ Funciona em Android e iPhone, sem loja de apps. Depois da primeira abertura, fun
    4. Produtos da lista que não estão no cupom e produtos do cupom que não estão na lista.
    Se o app ligar um produto ao item errado do cupom, toque em "Não é este item?".
 
+## Compras e histórico
+- **Nova compra** (no topo): pede o nome do estabelecimento e começa uma lista vazia.
+  Toque no nome do local (no topo da aba Lista) para corrigir.
+- O total da lista aparece em destaque no topo da aba Lista.
+- Ao tocar em **Conferir**, a compra é guardada na aba **Histórico**, com a data e hora da conferência.
+  Toque numa compra para ver a conferência completa; 🗑️ exclui (com confirmação).
+- Na aba **Cupom**, o botão **Excluir** apaga o cupom lido (com confirmação); só fica ativo quando há cupom.
+
 ## Sem internet
 - A lista, a leitura do cupom (OCR) e a comparação funcionam off-line.
 - **Voz**: o reconhecimento de voz do navegador pode precisar de internet. Sem internet, use o
