@@ -1,5 +1,5 @@
 /* Guarda tudo no aparelho para funcionar sem internet */
-var VERSAO = 'precocerto-v8';
+var VERSAO = 'precocerto-v9';
 var ARQUIVOS = [
   './', 'index.html', 'style.css', 'parser.js', 'app.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
@@ -8,7 +8,10 @@ var ARQUIVOS = [
   'vendor/tesseract/lang/por.traineddata.gz'
 ];
 self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(VERSAO).then(function (c) { return c.addAll(ARQUIVOS); }).then(function () { return self.skipWaiting(); }));
+  e.waitUntil(caches.open(VERSAO).then(function (c) {
+    // cache: 'reload' busca sempre do servidor (evita pegar arquivo antigo guardado pelo navegador)
+    return Promise.all(ARQUIVOS.map(function (u) { return fetch(new Request(u, { cache: 'reload' })).then(function (r) { if (!r.ok) throw new Error(u); return c.put(u, r); }); }));
+  }).then(function () { return self.skipWaiting(); }));
 });
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (ks) {

@@ -564,7 +564,15 @@
   renderLista(); renderCupom();
   restaurarAposRecarga();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('SW', e); });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
+      reg.update().catch(function () {});
+    }).catch(function (e) { console.warn('SW', e); });
+    // quando uma versão nova é instalada, recarrega uma vez para já usá-la
+    var tinhaControle = !!navigator.serviceWorker.controller, jaRecarregou = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!tinhaControle || jaRecarregou || sessao || document.querySelector('dialog[open]')) return;
+      jaRecarregou = true; location.reload();
+    });
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
 })();
