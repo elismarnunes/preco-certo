@@ -12,6 +12,10 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
+html { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { touch-action: pan-y; overscroll-behavior: none; }
+/* campos com 16px: o iPhone não aproxima a tela ao tocar */
+input, textarea, select { font-size: 16px !important; }
 body { font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--fundo); color: var(--texto);
   padding-bottom: calc(72px + env(safe-area-inset-bottom)); -webkit-tap-highlight-color: transparent; }
 .topo { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between;
@@ -39,7 +43,7 @@ h2 { font-size: 1.1rem; margin: 16px 4px 8px; }
 input, textarea, select { font: inherit; color: var(--texto); background: var(--fundo); border: 1px solid var(--borda); border-radius: 10px;
   padding: 11px 12px; width: 100%; min-width: 0; }
 input:focus, textarea:focus, select:focus { outline: 2px solid var(--cor); border-color: transparent; }
-textarea { font-family: ui-monospace, Menlo, monospace; font-size: .85rem; margin-top: 8px; }
+textarea { font-family: ui-monospace, Menlo, monospace; margin-top: 8px; }
 .linha { display: flex; gap: 8px; align-items: flex-end; margin-top: 8px; }
 details summary { cursor: pointer; color: var(--cor); font-size: .92rem; }
 @media (prefers-color-scheme: dark) { details summary { color: #5eead4; } }

@@ -16,6 +16,8 @@
   function salvar() { try { localStorage.setItem(CHAVE, JSON.stringify(estado)); } catch (e) { toast('Não foi possível salvar no aparelho.'); } }
   function novoId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function qtdTxt(it) { return it.porPeso ? PC.fmtPeso(it.qtd) : PC.fmtQtd(it.qtd); }
+  function precoTxt(it) { return PC.brl(it.preco) + (it.porPeso ? '/kg' : ''); }
   function n(v) { var x = PC.num(v); return isNaN(x) ? 0 : x; }
   function dec(v) { return (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
@@ -42,17 +44,17 @@
 
   // ---------- lista ----------
   function adicionar(item, avisar) {
-    var novo = { id: novoId(), nome: item.nome, qtd: item.qtd || 1, preco: PC.arred(item.preco) };
+    var novo = { id: novoId(), nome: item.nome, qtd: item.qtd || 1, preco: PC.arred(item.preco), porPeso: !!item.porPeso };
     estado.lista.unshift(novo);
     salvar(); renderLista();
-    if (avisar) toast('Adicionado: ' + novo.nome + ' — ' + PC.fmtQtd(novo.qtd) + ' × ' + PC.brl(novo.preco), 'Desfazer', function () {
+    if (avisar) toast('Adicionado: ' + novo.nome + ' — ' + qtdTxt(novo) + ' × ' + precoTxt(novo) + ' = ' + PC.brl(novo.qtd * novo.preco), 'Desfazer', function () {
       estado.lista = estado.lista.filter(function (x) { return x.id !== novo.id; }); salvar(); renderLista();
     });
   }
   function renderLista() {
     var ul = $('lista');
     ul.innerHTML = estado.lista.map(function (it) {
-      return '<li data-id="' + it.id + '"><div class="nome"><b>' + esc(it.nome) + '</b><span class="sub">' + PC.fmtQtd(it.qtd) + ' × ' + PC.brl(it.preco) +
+      return '<li data-id="' + it.id + '"><div class="nome"><b>' + esc(it.nome) + '</b><span class="sub">' + qtdTxt(it) + ' × ' + precoTxt(it) +
         '</span></div><div class="valor">' + PC.brl(it.qtd * it.preco) + '</div></li>';
     }).join('');
     var total = estado.lista.reduce(function (s, it) { return s + it.qtd * it.preco; }, 0);
@@ -63,11 +65,12 @@
   $('lista').addEventListener('click', function (e) {
     var li = e.target.closest('li'); if (!li) return;
     var it = estado.lista.find(function (x) { return x.id === li.dataset.id; }); if (!it) return;
-    $('eNome').value = it.nome; $('eQtd').value = PC.fmtQtd(it.qtd); $('ePreco').value = dec(it.preco);
+    $('eNome').value = it.nome; $('eQtd').value = it.porPeso ? PC.fmtPeso(it.qtd).replace(' ', '') : PC.fmtQtd(it.qtd); $('ePreco').value = dec(it.preco);
     var dlg = $('dlgLista');
     dlg.onclose = function () {
       if (dlg.returnValue === 'salvar') {
-        it.nome = $('eNome').value.trim() || it.nome; it.qtd = n($('eQtd').value) || 1; it.preco = PC.arred(n($('ePreco').value));
+        var lq = PC.lerQtd($('eQtd').value);
+        it.nome = $('eNome').value.trim() || it.nome; it.qtd = lq.qtd; it.porPeso = lq.porPeso; it.preco = PC.arred(n($('ePreco').value));
       } else if (dlg.returnValue === 'apagar') {
         var idx = estado.lista.indexOf(it); estado.lista.splice(idx, 1);
         toast('Apagado: ' + it.nome, 'Desfazer', function () { estado.lista.splice(idx, 0, it); salvar(); renderLista(); });
@@ -79,10 +82,10 @@
 
   $('formItem').addEventListener('submit', function (e) {
     e.preventDefault();
-    var nome = $('fNome').value.trim(), qtd = n($('fQtd').value), preco = n($('fPreco').value);
+    var nome = $('fNome').value.trim(), lq = PC.lerQtd($('fQtd').value), preco = n($('fPreco').value);
     if (!nome) { $('fNome').focus(); return; }
     if (!(preco > 0)) { toast('Informe o preço da prateleira.'); $('fPreco').focus(); return; }
-    adicionar({ nome: nome, qtd: qtd > 0 ? qtd : 1, preco: preco }, true);
+    adicionar({ nome: nome, qtd: lq.qtd, preco: preco, porPeso: lq.porPeso }, true);
     $('fNome').value = ''; $('fQtd').value = '1'; $('fPreco').value = '';
   });
 
@@ -91,7 +94,7 @@
     var r = PC.interpretarFala(texto);
     if (r.completo) { adicionar(r, true); return true; }
     // incompleto: preenche o formulário para completar
-    $('fNome').value = r.nome || ''; $('fQtd').value = PC.fmtQtd(r.qtd);
+    $('fNome').value = r.nome || ''; $('fQtd').value = r.porPeso ? PC.fmtPeso(r.qtd).replace(' ', '') : PC.fmtQtd(r.qtd);
     $('fPreco').value = r.preco != null ? dec(r.preco) : '';
     toast(r.nome ? 'Não entendi o preço. Complete e toque em Adicionar.' : 'Não entendi o produto. Complete e toque em Adicionar.');
     (r.nome ? $('fPreco') : $('fNome')).focus();
@@ -352,19 +355,19 @@
     var peso = function (l) { return l.unitStatus === 'mais-caro' ? 0 : l.qtdStatus !== 'ok' ? 1 : l.unitStatus === 'ok-desconto-geral' ? 2 : 3; };
     var enc = r.linhas.filter(function (l) { return l.cupom; }).sort(function (a, b) { return peso(a) - peso(b); });
     var hu = enc.map(function (l) {
-      var s, det = 'Prateleira ' + PC.brl(l.lista.preco) + ' · Caixa ' + PC.brl(l.cupom.unit);
+      var s, det = 'Prateleira ' + precoTxt(l.lista) + ' · Caixa ' + PC.brl(l.cupom.unit) + (l.lista.porPeso ? '/kg' : '');
       if (l.unitStatus === 'ok') s = selo('ok', 'Igual');
       else if (l.unitStatus === 'ok-desconto-item') { s = selo('ok', 'OK c/ desconto'); det += '<br>Passou mais caro, mas teve desconto de ' + PC.brl(l.cupom.desconto) + ' no item (sai ' + PC.brl(l.unitEfetivo) + ' cada).'; }
       else if (l.unitStatus === 'ok-desconto-geral') { s = selo('aviso', 'Compensado'); det += '<br>Passou ' + PC.brl(l.difUnit) + ' mais caro, mas o desconto no final da nota cobre a diferença.'; }
-      else if (l.unitStatus === 'mais-caro') { s = selo('ruim', '+' + PC.brl(l.difUnitEfetivo) + ' cada'); det += '<br><b>Cobrado ' + PC.brl(l.cobradoAMais) + ' a mais</b>' + (l.possivelDescontoGeral ? ' (o desconto do final da nota não cobre tudo).' : '.'); }
-      else { s = selo('info', PC.brl(l.difUnit) + ' cada'); det += '<br>Saiu mais barato no caixa.'; }
+      else if (l.unitStatus === 'mais-caro') { s = selo('ruim', '+' + PC.brl(l.difUnitEfetivo) + (l.lista.porPeso ? '/kg' : ' cada')); det += '<br><b>Cobrado ' + PC.brl(l.cobradoAMais) + ' a mais</b>' + (l.possivelDescontoGeral ? ' (o desconto do final da nota não cobre tudo).' : '.'); }
+      else { s = selo('info', PC.brl(l.difUnit) + (l.lista.porPeso ? '/kg' : ' cada')); det += '<br>Saiu mais barato no caixa.'; }
       return itemRes(l, s, det);
     }).join('');
     h += passo(2, 'Preço unitário', hu || '<p class="dica">Nenhum produto da lista foi encontrado no cupom.</p>');
 
     // 3) quantidade
     var hq = enc.map(function (l) {
-      var s, det = 'Lista ' + PC.fmtQtd(l.lista.qtd) + ' · Cupom ' + PC.fmtQtd(l.cupom.qtd) + (l.cupom.linhas > 1 ? ' (em ' + l.cupom.linhas + ' linhas)' : '');
+      var s, det = 'Lista ' + qtdTxt(l.lista) + ' · Cupom ' + qtdTxt({ qtd: l.cupom.qtd, porPeso: l.lista.porPeso }) + (l.cupom.linhas > 1 ? ' (em ' + l.cupom.linhas + ' linhas)' : '');
       if (l.qtdStatus === 'ok') s = selo('ok', 'Igual');
       else if (l.qtdStatus === 'a-mais') { s = selo('ruim', '+' + PC.fmtQtd(l.difQtd) + ' no cupom'); det += '<br><b>Cobrado ' + PC.brl(l.difQtd * l.cupom.unit) + ' por quantidade a mais.</b>'; }
       else { s = selo('aviso', PC.fmtQtd(l.difQtd) + ' no cupom'); det += '<br>Passou menos do que você anotou. Confira se ficou algo para trás.'; }
@@ -376,7 +379,7 @@
     var aus = r.linhas.filter(function (l) { return !l.cupom; });
     var h4 = '';
     if (aus.length) h4 += '<p><b>Da sua lista, não achei no cupom:</b></p>' + aus.map(function (l) {
-      return itemRes(l, selo('aviso', 'Não achei'), PC.fmtQtd(l.lista.qtd) + ' × ' + PC.brl(l.lista.preco) + ' — talvez não tenha passado, ou o nome no cupom é bem diferente.');
+      return itemRes(l, selo('aviso', 'Não achei'), qtdTxt(l.lista) + ' × ' + precoTxt(l.lista) + ' — talvez não tenha passado, ou o nome no cupom é bem diferente.');
     }).join('');
     if (r.extras.length) h4 += '<p><b>No cupom, mas não na sua lista:</b></p>' + r.extras.map(function (e) {
       var g = r.grupos[e.idxCupom];
@@ -429,6 +432,18 @@
     $('textoCupom').value = ''; $('miniaturas').innerHTML = ''; $('progresso').hidden = true;
     salvar(); renderLista(); renderCupom(); irPara('lista');
   });
+
+  // ---------- tela fixa, sem zoom ----------
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (ev) {
+    document.addEventListener(ev, function (e) { e.preventDefault(); }, { passive: false });
+  });
+  document.addEventListener('touchmove', function (e) { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  var ultimoToque = 0;
+  document.addEventListener('touchend', function (e) {
+    var agora = Date.now();
+    if (agora - ultimoToque < 350 && !e.target.closest('input, textarea, select')) e.preventDefault();
+    ultimoToque = agora;
+  }, { passive: false });
 
   // ---------- início ----------
   $('textoCupom').value = estado.texto || '';

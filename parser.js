@@ -12,6 +12,18 @@
   function brl(v) {
     return (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   }
+  function fmtPeso(q) {
+    q = Number(q) || 0;
+    return q < 1 ? Math.round(q * 1000) + ' g' : q.toLocaleString('pt-BR', { maximumFractionDigits: 3 }) + ' kg';
+  }
+  // "260g" -> {qtd:0.26, porPeso:true}; "1,5kg" -> 1.5 ; "3" -> 3
+  function lerQtd(s) {
+    s = String(s || '').toLowerCase().trim();
+    if (/\d\s*(g|gr|gramas?)$/.test(s)) return { qtd: num(s) / 1000, porPeso: true };
+    if (/\d\s*(kg|quilos?|kilos?)$/.test(s)) return { qtd: num(s), porPeso: true };
+    var q = num(s);
+    return { qtd: q > 0 ? q : 1, porPeso: q > 0 && !Number.isInteger(q) };
+  }
   function fmtQtd(q) {
     q = Number(q) || 0;
     return Number.isInteger(q) ? String(q) : q.toLocaleString('pt-BR', { maximumFractionDigits: 3 });
@@ -101,8 +113,14 @@
     // quantidade
     if ((m = t.match(/(?:quantidade|qtd|qtde)\s*(?:de\s*)?(\d+(?:[.,]\d+)?)/))) { qtd = num(m[1]); tirar(m); }
     else if ((m = t.match(new RegExp('(\\d+(?:[.,]\\d+)?)\\s*(?:' + UNIDADES_QTD + ')\\b')))) { qtd = num(m[1]); tirar(m); }
+    // peso: gramas sempre viram quantidade em kg (260g -> 0,260);
+    // kg vira quantidade se tiver decimal (1,250 kg), "meio quilo", ou se disse "o quilo"
+    else if ((m = t.match(/(\d+(?:[.,]\d+)?)\s*(?:g|gr|gramas?)\b/))) { qtd = num(m[1]) / 1000; porPeso = true; tirar(m); }
+    else if ((m = t.match(/\bmeio\s*(?:kg|quilos?|kilos?)\b/))) { qtd = 0.5; porPeso = true; tirar(m); }
+    else if ((m = t.match(/(\d+)\s*(?:kg|quilos?|kilos?)\s*e\s*meio\b/))) { qtd = parseInt(m[1], 10) + 0.5; porPeso = true; tirar(m); }
+    else if ((m = t.match(/(\d+)\s*(?:kg|quilos?|kilos?)\s*e\s*(\d{1,3})\s*(?:g|gramas?)?\b/))) { qtd = parseInt(m[1], 10) + parseInt(m[2], 10) / 1000; porPeso = true; tirar(m); }
+    else if ((m = t.match(/(\d+[.,]\d+)\s*(?:kg|quilos?|kilos?)\b/))) { qtd = num(m[1]); porPeso = true; tirar(m); }
     else if (porPeso && (m = t.match(/(\d+(?:[.,]\d+)?)\s*(?:kg|quilos?|kilos?)\b/))) { qtd = num(m[1]); tirar(m); }
-    else if (porPeso && (m = t.match(/(\d+)\s*(?:g|gramas)\b/))) { qtd = parseInt(m[1], 10) / 1000; tirar(m); }
     else if ((m = t.match(/^\s*(\d+(?:[.,]\d+)?)\s+(?!(?:kg|g|ml|l|litros?|quilos?|gramas)\b)/))) { qtd = num(m[1]); tirar(m); }
 
     // nome
@@ -112,6 +130,7 @@
       .replace(/(\d+)\s*(quilos?|kilos?|kg)\b/g, '$1kg')
       .replace(/(\d+)\s*(gramas|g)\b/g, '$1g')
       .replace(/(\d+)\s*(ml|mililitros)\b/g, '$1ml')
+      .replace(/[,;:!?]+/g, ' ').replace(/\.(?!\d)/g, ' ')
       .replace(/\s+/g, ' ').trim()
       .replace(/^(de|do|da|e|com)\s+/, '').replace(/\s+(de|do|da|e|com|a|o)$/, '').trim();
     // recupera acentos/maiúsculas do original quando possível
@@ -123,6 +142,7 @@
       qtd: qtd && qtd > 0 ? qtd : 1,
       preco: preco !== null && !isNaN(preco) ? arred(preco) : null,
       porPeso: porPeso,
+      totalItem: qtd && preco !== null ? arred((qtd > 0 ? qtd : 1) * preco) : null,
       completo: !!(nome && preco !== null && !isNaN(preco))
     };
   }
@@ -406,7 +426,7 @@
     };
   }
 
-  var api = { num: num, brl: brl, fmtQtd: fmtQtd, arred: arred, extensoParaDigitos: extensoParaDigitos, interpretarFala: interpretarFala,
+  var api = { num: num, brl: brl, fmtQtd: fmtQtd, fmtPeso: fmtPeso, lerQtd: lerQtd, arred: arred, extensoParaDigitos: extensoParaDigitos, interpretarFala: interpretarFala,
     interpretarCupom: interpretarCupom, recalcularCupom: recalcularCupom, semelhanca: semelhanca, comparar: comparar, agruparCupom: agruparCupom, semAcento: semAcento };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PC = api;
