@@ -181,6 +181,11 @@
     if (!u || /^U/.test(u)) return 'UN';
     return u;
   }
+  function difDigitos(a, b) {
+    if (a.length !== b.length) return 9;
+    var n = 0; for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) n++;
+    return n;
+  }
   function consistente(m) {
     var q = num(m[1]), u = num(m[3]), t = num(m[4]);
     return Math.abs(q * u - t) <= 0.02 + t * 0.002;
@@ -206,7 +211,16 @@
     return m;
   }
 
+  var TROCA_NUM = { O: '0', o: '0', D: '0', Q: '0', l: '1', I: '1', i: '1', '|': '1', '!': '1', S: '5', s: '5', B: '8', g: '9', q: '9', Z: '2', z: '2' };
   function limparLinhaOCR(l) {
+    // letras lidas no lugar de números, só em "números" com vírgula/ponto: "l2,29" -> "12,29", "O,l22" -> "0,122"
+    l = l.split(/(\s+)/).map(function (tk) {
+      if (/^[\dOoDQlIi|!SsBgqZz]{1,4}[.,][\dOoDQlIi|!SsBgqZz]{2,3}$/.test(tk) && (/\d/.test(tk) || /^[lI|!O]/.test(tk)))
+        return tk.replace(/[OoDQlIi|!SsBgqZz]/g, function (c) { return TROCA_NUM[c]; });
+      return tk;
+    }).join('');
+    // preços grudados: "67,988,29" -> "67,98 8,29"
+    l = l.replace(/(\d,\d{2})(?=\d{1,4},\d{2}(?!\d))/g, '$1 ');
     return l
       .replace(/[|\[\]{}"“”'`´]/g, ' ')
       .replace(/(\d)\s*[,.]\s+(\d{2})\b/g, '$1,$2')       // "25, 90" -> "25,90"
@@ -227,7 +241,102 @@
     return ms ? ms.map(function (x) { return Math.abs(num(x.replace(/\s/g, ''))); }) : [];
   }
 
+  // ---- leitura tolerante: acha qtd × unitário = total entre os números da linha ----
+  function leituras(s, tipo) {
+    var v = [], semSep = !/[.,]/.test(s), d = s.replace(/\D/g, '');
+    // sem vírgula, o mais provável é que ela tenha se perdido: "1229" -> 12,29 ; "1000" (qtd) -> 1,000
+    if (semSep && tipo === 'preco' && d.length >= 3) v.push(parseInt(d, 10) / 100);
+    if (semSep && tipo === 'qtd' && d.length === 4) v.push(parseInt(d, 10) / 1000);
+    var n0 = num(s); if (n0 > 0) v.push(n0);
+    if (!semSep && tipo === 'preco' && /[.,]\d{3}$/.test(s)) v.push(parseInt(d, 10) / 1000);
+    return v;
+  }
+  function acharTrio(l) {
+    var toks = [], re = /\d+(?:[.,]\d+)*/g, x;
+    while ((x = re.exec(l))) { if (x[0].replace(/\D/g, '').length >= 6) continue; toks.push({ s: x[0], i: x.index }); }
+    if (toks.length < 3) return null;
+    var ult = toks.slice(-5), t = ult[ult.length - 1], tvs = leituras(t.s, 'preco'), melhor = null;
+    for (var b = ult.length - 2; b >= 1; b--) for (var a = b - 1; a >= 0; a--) {
+      var entre = l.slice(ult[a].i + ult[a].s.length, ult[b].i);
+      if (entre.replace(/\s/g, '').length > 6) continue;
+      var qs = leituras(ult[a].s, 'qtd'), us = leituras(ult[b].s, 'preco');
+      for (var qi = 0; qi < qs.length; qi++) for (var ui = 0; ui < us.length; ui++) for (var ti = 0; ti < tvs.length; ti++) {
+        var q = qs[qi], u = us[ui], tv = tvs[ti];
+        var erro = Math.abs(q * u - tv);
+        if (q > 0 && q < 1000 && u > 0 && tv > 0 && erro <= 0.011 + tv * 0.0005) {
+          // preferir valores de mercado plausíveis e conta mais exata
+          var pena = (u > 1500 ? 10 : 0) + (tv > 3000 ? 10 : 0) + (q > 99 ? 5 : 0) + (qi + ui + ti) * 0.1 + erro;
+          if (!melhor || pena < melhor.pena) {
+            var un = (entre.match(/[A-Za-z]{1,5}/) || [''])[0];
+            var m = [l.slice(ult[a].i), String(q), un, String(u), String(tv)];
+            m.index = ult[a].i; m.numeros = true;
+            melhor = { pena: pena, m: m };
+          }
+        }
+      }
+    }
+    return melhor ? melhor.m : null;
+  }
+
+  // Várias leituras da mesma foto vêm separadas por esta linha
+  var MARCA_LEITURA = /^-{3,}\s*\d+ª?\s*leitura\s*-{3,}$/im;
   function interpretarCupom(texto) {
+    var partes = String(texto || '').split(MARCA_LEITURA);
+    var res = partes.map(interpretarParte);
+    var base = res[0], conflitos = [];
+    for (var k = 1; k < res.length; k++) {
+      var usados = {};
+      res[k].itens.forEach(function (b) {
+        var achou = -1;
+        base.itens.forEach(function (a, i) {
+          if (achou < 0 && !usados[i] && Math.abs(a.total - b.total) < 0.005 && Math.abs(a.unit - b.unit) < 0.005) achou = i;
+        });
+        if (achou >= 0) {
+          usados[achou] = true;
+          var a = base.itens[achou];
+          if ((!temLetras(a.desc, 4) || /^Item \d+$/.test(a.desc)) && temLetras(b.desc, 4)) a.desc = b.desc;
+          if (a.conferir && !b.conferir) { a.qtd = b.qtd; a.conferir = false; }
+          return;
+        }
+        // mesmo produto lido com números diferentes nas duas leituras? (mesmo unitário ou nome parecido)
+        var rival = -1;
+        base.itens.forEach(function (a, i) {
+          if (rival >= 0 || usados[i]) return;
+          var mesmoUnit = Math.abs(a.unit - b.unit) < 0.005, mesmaQtd = Math.abs(a.qtd - b.qtd) <= Math.max(0.011, a.qtd * 0.05);
+          var nomeParecido = Math.max(semelhanca(a.desc, b.desc), semelhanca(b.desc, a.desc)) >= 0.5;
+          if ((mesmoUnit && (mesmaQtd || nomeParecido)) || (nomeParecido && mesmaQtd)) rival = i;
+        });
+        if (rival >= 0) { usados[rival] = true; conflitos.push({ i: rival, b: b }); }
+        else base.itens.push(b);
+      });
+      ['bruto', 'desconto', 'pago', 'acrescimo'].forEach(function (c) { if (base.tot[c] == null) base.tot[c] = res[k].tot[c]; });
+    }
+    // desempate: fica a leitura que faz a soma dos itens bater com o total da nota
+    if (conflitos.length) {
+      var alvo = base.tot.bruto != null ? base.tot.bruto : null;
+      var soma = function () { return arred(base.itens.reduce(function (s2, it) { return s2 + it.total; }, 0)); };
+      conflitos.forEach(function (cf) {
+        var a = base.itens[cf.i];
+        var trocar;
+        if (a.conferir && !cf.b.conferir) trocar = true;
+        else if (!a.conferir && cf.b.conferir) trocar = false;
+        else if (alvo != null) {
+          var antes = Math.abs(soma() - alvo);
+          var depois = Math.abs(soma() - a.total + cf.b.total - alvo);
+          trocar = depois < antes - 0.004;
+        } else trocar = a.conferir && !cf.b.conferir;
+        if (trocar) {
+          var descBoa = temLetras(a.desc, 4) && a.desc.length >= cf.b.desc.length ? a.desc : cf.b.desc;
+          base.itens[cf.i] = Object.assign({}, cf.b, { desc: descBoa });
+        }
+      });
+    }
+    var c = montarCupom(base.itens, base.tot);
+    c.linhas = [].concat.apply([], res.map(function (r) { return r.linhas; }));
+    return c;
+  }
+
+  function interpretarParte(texto) {
     var linhas = String(texto || '').split(/\r?\n/).map(limparLinhaOCR).filter(Boolean);
     var itens = [], tot = { bruto: null, desconto: null, pago: null, acrescimo: null };
     var viuTotal = false, pendenteDesc = null, pendenteRaw = '';
@@ -257,6 +366,7 @@
       if (viuTotal) continue;
 
       var m = casarItem(l);
+      if ((!m || !consistente(m)) && !PALAVRAS_TOTAIS.test(ln)) { var mt = acharTrio(l); if (mt) m = mt; }
       if (!m) {
         var m2 = l.match(RE_ITEM_SEM_TOTAL);
         if (m2) { m = [m2[0], m2[1], m2[2], m2[3], String(PC_arredStr(num(m2[1]) * num(m2[3])))]; m.index = m2.index; m.semTotal = true; }
@@ -271,13 +381,20 @@
         // mesma linha lida em duas fotos sobrepostas: ignora repetição
         if (nItem !== null && itens.some(function (x) { return x.n === nItem && Math.abs(x.total - num(m[4])) < 0.005; })) { pendenteDesc = null; continue; }
         // consistência: qtd x unit = total
+        if (!(Math.abs(qtd * unit - total) <= 0.02 + total * 0.002) && qtd > 0) {
+          // unitário com 1 dígito lido errado ("9,69" no lugar de "9,89"): corrige pelo total ÷ qtd
+          var u2 = total / qtd;
+          if (Math.abs(u2 * 100 - Math.round(u2 * 100)) < 0.01 && difDigitos(u2.toFixed(2), unit.toFixed(2)) <= 1) unit = u2;
+          // total com 1 dígito errado: corrige pelo qtd × unitário
+          else if (difDigitos(arred(qtd * unit).toFixed(2), total.toFixed(2)) <= 1) total = arred(qtd * unit);
+        }
         if (!(Math.abs(qtd * unit - total) <= 0.02 + total * 0.002)) {
           var q2 = unit > 0 ? total / unit : 0;
           if (unit > 0 && Math.abs(q2 - Math.round(q2)) < 0.01 && Math.round(q2) > 0) qtd = Math.round(q2);
           else if (unit > 0 && m[2] && /^k/i.test(m[2])) qtd = Math.round(q2 * 1000) / 1000;
         }
         itens.push({
-          n: nItem, desc: desc || 'Item ' + (itens.length + 1), qtd: qtd, un: normalizarUn(m[2], qtd),
+          linha: l, n: nItem, desc: desc || 'Item ' + (itens.length + 1), qtd: qtd, un: normalizarUn(m[2], qtd),
           unit: arred(unit), total: arred(total), desconto: 0,
           conferir: !!m.semTotal || !(Math.abs(qtd * unit - total) <= 0.02 + total * 0.002)
         });
@@ -288,7 +405,7 @@
       if (temLetras(l, 3) && !PALAVRAS_TOTAIS.test(ln)) { pendenteDesc = limparDescricao(l); pendenteRaw = l; }
       else pendenteDesc = null;
     }
-    return montarCupom(itens, tot);
+    return { itens: itens, tot: tot, linhas: linhas };
   }
 
   function montarCupom(itens, tot) {
@@ -433,6 +550,61 @@
       });
     }
 
+    // 3ª passada: produto que a leitura não separou como item. Procura no texto bruto
+    // uma linha com parte do nome e o preço (ou o total) da prateleira.
+    var doTexto = {};
+    var linhasTxt = (cupom && cupom.linhas) || [];
+    if (linhasTxt.length) {
+      var usadasTxt = {};
+      ((cupom && cupom.itens) || []).forEach(function (it) { if (it.linha) usadasTxt[it.linha] = true; });
+      lista.forEach(function (li) {
+        if (li.id in par) return;
+        var pr = Number(li.preco) || 0, qt = Number(li.qtd) || 0, tot = arred(pr * qt), melhor = null;
+        linhasTxt.forEach(function (l, i) {
+          if (usadasTxt[l]) return;
+          var ln = semAcento(l.toLowerCase());
+          if (/(total|troco|pagamento|pago|cartao|dinheiro|cnpj|serie|chave)/.test(ln)) return;
+          var sim = semelhanca(li.nome, l);
+          if (i > 0) sim = Math.max(sim, semelhanca(li.nome, linhasTxt[i - 1] + ' ' + l) * 0.9);
+          var nums = [];
+          (l.match(/\d+(?:[.,]\d+)*/g) || []).forEach(function (t) { nums = nums.concat(leituras(t, 'preco')); });
+          var temU = pr > 0 && nums.some(function (v) { return Math.abs(v - pr) < 0.005; });
+          var temT = tot > 0 && nums.some(function (v) { return Math.abs(v - tot) < 0.011; });
+          if (!((sim >= 0.4 && (temU || temT)) || (sim >= 0.25 && temU && temT))) return;
+          var pts = sim + (temU ? 1 : 0) + (temT ? 1 : 0);
+          if (!melhor || pts > melhor.pts) melhor = { pts: pts, l: l, temU: temU, temT: temT };
+        });
+        if (!melhor) return;
+        usadasTxt[melhor.l] = true;
+        var tr = acharTrio(melhor.l), g;
+        if (tr) g = { qtd: num(tr[1]), unit: arred(num(tr[3])), total: arred(num(tr[4])) };
+        else if (melhor.temU) g = { qtd: qt, unit: pr, total: melhor.temT ? tot : arred(pr * qt) };
+        else g = { qtd: qt, unit: arred(tot / (qt || 1)), total: tot };
+        var desc = limparDescricao(melhor.l.replace(/\s\d+(?:[.,]\d+)?\s*[A-Za-z]{0,5}\.?\s*[x*—–=-]?\s*\d+[.,]\d{2}[\s\S]*$/, '')) || melhor.l;
+        itensC.push({ chave: 'texto|' + melhor.l, desc: desc, un: '', unit: g.unit, qtd: g.qtd, total: g.total, desconto: 0, linhas: 1, doTexto: true });
+        var k = itensC.length - 1;
+        par[li.id] = k; usadosC[k] = true; doTexto[li.id] = true;
+      });
+    }
+
+    // 4ª passada: a linha tem o nome mas perdeu os números. Se só falta um produto,
+    // o valor dele é o total da nota menos a soma dos outros itens.
+    if (linhasTxt.length && cupom && cupom.bruto > 0) {
+      var faltam = lista.filter(function (li) {
+        if (li.id in par) return false;
+        return linhasTxt.some(function (l) { return !usadasTxt[l] && semelhanca(li.nome, l) >= 0.5; });
+      });
+      var somaC = arred(itensC.reduce(function (s2, g) { return s2 + g.total; }, 0));
+      var resto = arred(cupom.bruto - somaC);
+      var semPar = lista.filter(function (li) { return !(li.id in par); }).length;
+      if (faltam.length === 1 && semPar === 1 && resto > 0) {
+        var li = faltam[0], qt = Number(li.qtd) || 1;
+        var lnome = linhasTxt.filter(function (l) { return !usadasTxt[l]; }).sort(function (a, b) { return semelhanca(li.nome, b) - semelhanca(li.nome, a); })[0];
+        itensC.push({ chave: 'resto|' + lnome, desc: limparDescricao(lnome.replace(/[\d.,\s]+$/, '')) || lnome, un: '', unit: arred(resto / qt), qtd: qt, total: resto, desconto: 0, linhas: 1, doTotal: true });
+        var kk = itensC.length - 1; par[li.id] = kk; usadosC[kk] = true; doTexto[li.id] = 'total';
+      }
+    }
+
     var totalLista = arred(lista.reduce(function (s, li) { return s + arred((Number(li.qtd) || 0) * (Number(li.preco) || 0)); }, 0));
     var descItens = arred(itensC.reduce(function (s, it) { return s + (Number(it.desconto) || 0); }, 0));
     var descGeralSemItem = arred(Math.max(0, (Number(cupom && cupom.desconto) || 0) - descItens));
@@ -450,7 +622,7 @@
       var difUnit = arred(unitC - precoP);
       var difUnitEfetivo = arred(unitEfetivo - precoP);
       var r = {
-        lista: li, cupom: ic, idxCupom: k, pelaValor: !!pelaValor[li.id],
+        lista: li, cupom: ic, idxCupom: k, pelaValor: !!pelaValor[li.id], doTexto: doTexto[li.id] || false,
         totalPrateleira: arred(precoP * qtdP), totalCupom: liquidoC,
         difUnit: difUnit, difUnitEfetivo: difUnitEfetivo, unitEfetivo: arred(unitEfetivo),
         difQtd: Math.round((qtdC - qtdP) * 1000) / 1000

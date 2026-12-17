@@ -298,7 +298,7 @@
         langPath: base + 'lang',
         gzip: true,
         logger: function (m) {
-          if (m.status === 'recognizing text') progresso(m.progress, 'Lendo o cupom… ' + Math.round(m.progress * 100) + '%');
+          if (m.status === 'recognizing text') progresso(m.progress, etapaOCR + Math.round(m.progress * 100) + '%');
           else if (/load|initializ/i.test(m.status)) progresso(0.02, 'Preparando leitor…');
         }
       }).then(function (w) {
@@ -312,6 +312,29 @@
   }
 
   // reduz/aumenta a foto, deixa em tons de cinza e com mais contraste
+  // Inclinação (radianos) das linhas de texto: testa ângulos de -8° a 8° e escolhe o que
+  // deixa as bordas das letras mais concentradas em linhas horizontais.
+  function medirInclinacao(img, cw, ch) {
+    try {
+      var esc = Math.min(1, 600 / Math.max(cw, ch)), w = Math.round(cw * esc), h = Math.round(ch * esc);
+      var c = document.createElement('canvas'); c.width = w; c.height = h;
+      var x = c.getContext('2d'); x.drawImage(img, 0, 0, w, h);
+      var d = x.getImageData(0, 0, w, h).data, pts = [], i, j;
+      var g = new Float32Array(w * h);
+      for (i = 0; i < w * h; i++) g[i] = d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114;
+      for (j = 0; j < h; j++) for (i = 0; i < w - 1; i++) if (Math.abs(g[j * w + i + 1] - g[j * w + i]) > 35) pts.push(i, j);
+      if (pts.length < 400) return 0;
+      var melhor = 0, melhorScore = -1, dim = h + w;
+      for (var a = -8; a <= 8.001; a += 0.25) {
+        var t = Math.tan(a * Math.PI / 180), hist = new Float32Array(dim * 2), sc = 0;
+        for (i = 0; i < pts.length; i += 2) hist[Math.round(pts[i + 1] - pts[i] * t) + dim]++;
+        for (i = 0; i < hist.length; i++) sc += hist[i] * hist[i];
+        if (sc > melhorScore) { melhorScore = sc; melhor = a; }
+      }
+      return Math.abs(melhor) < 0.5 ? 0 : melhor * Math.PI / 180;
+    } catch (e) { return 0; }
+  }
+
   function prepararImagem(arquivo) {
     return new Promise(function (ok, falha) {
       var url = URL.createObjectURL(arquivo), img = new Image();
@@ -320,10 +343,27 @@
         var esc = Math.min(1, Math.max(alvo / Math.min(w, h * 3), 0.25));
         if (Math.max(w, h) * esc > 4000) esc = 4000 / Math.max(w, h);
         var cw = Math.round(w * esc), ch = Math.round(h * esc);
+        // endireita a foto: mede a inclinação das linhas de texto e gira
+        var ang = medirInclinacao(img, cw, ch);
+        var cs = Math.abs(Math.cos(ang)), sn = Math.abs(Math.sin(ang));
+        var cw0 = cw, ch0 = ch;
+        if (ang) { cw = Math.round(cw0 * cs + ch0 * sn); ch = Math.round(cw0 * sn + ch0 * cs); }
         var cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
-        var cx = cv.getContext('2d'); cx.drawImage(img, 0, 0, cw, ch);
+        var cx = cv.getContext('2d');
+        cx.fillStyle = '#fff'; cx.fillRect(0, 0, cw, ch);
+        cx.translate(cw / 2, ch / 2); cx.rotate(-ang); cx.drawImage(img, -cw0 / 2, -ch0 / 2, cw0, ch0);
+        cx.setTransform(1, 0, 0, 1, 0, 0);
         var d = cx.getImageData(0, 0, cw, ch), px = d.data, hist = new Uint32Array(256), i, g;
         for (i = 0; i < px.length; i += 4) { g = (px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114) | 0; px[i] = g; hist[g]++; }
+        // versão simples (2ª leitura): contraste esticado entre os percentis 2% e 98%
+        var cv2 = document.createElement('canvas'); cv2.width = cw; cv2.height = ch;
+        var cx2 = cv2.getContext('2d'), d2 = cx2.createImageData(cw, ch), p2 = d2.data;
+        var tt = cw * ch, ac = 0, lo = 0, hi = 255;
+        for (i = 0; i < 256; i++) { ac += hist[i]; if (ac > tt * 0.02) { lo = i; break; } }
+        ac = 0; for (i = 255; i >= 0; i--) { ac += hist[i]; if (ac > tt * 0.02) { hi = i; break; } }
+        var amp = Math.max(1, hi - lo);
+        for (i = 0; i < px.length; i += 4) { g = Math.max(0, Math.min(255, ((px[i] - lo) * 255 / amp) | 0)); p2[i] = p2[i + 1] = p2[i + 2] = g; p2[i + 3] = 255; }
+        cx2.putImageData(d2, 0, 0);
         // remove sombras: divide cada ponto pelo brilho médio da vizinhança (fundo local)
         var n = cw * ch, cinza = new Float32Array(n), integ = new Float64Array((cw + 1) * (ch + 1)), x, y;
         for (i = 0; i < n; i++) cinza[i] = px[i * 4];
@@ -349,32 +389,45 @@
         }
         cx.putImageData(d, 0, 0);
         URL.revokeObjectURL(url);
-        ok({ canvas: cv, miniatura: cv.toDataURL('image/jpeg', 0.4) });
+        ok({ canvas: cv, canvas2: cv2, miniatura: cv.toDataURL('image/jpeg', 0.4) });
       };
       img.onerror = function () { URL.revokeObjectURL(url); falha(new Error('Imagem inválida')); };
       img.src = url;
     });
   }
 
-  var ocupado = false;
+  var ocupado = false, etapaOCR = 'Lendo o cupom… ';
+  var MARCA = /\n?-{3,}\s*\d+ª?\s*leitura\s*-{3,}\n?/i;
   function lerFotos(arquivos) {
     arquivos = Array.prototype.slice.call(arquivos || []);
     if (!arquivos.length || ocupado) return;
     ocupado = true;
     progresso(0.01, 'Preparando leitor…');
-    var textos = [];
+    var textos1 = [], textos2 = [];
     obterWorker().then(function (w) {
       return arquivos.reduce(function (p, arq, i) {
         return p.then(function () {
-          return prepararImagem(arq).then(function (r) {
+          var r;
+          var nome = arquivos.length > 1 ? 'foto ' + (i + 1) + ' de ' + arquivos.length + ', ' : '';
+          return prepararImagem(arq).then(function (rr) {
+            r = rr;
             var im = document.createElement('img'); im.src = r.miniatura; $('miniaturas').appendChild(im);
-            progresso(0.05, 'Lendo foto ' + (i + 1) + ' de ' + arquivos.length + '…');
+            etapaOCR = 'Lendo (' + nome + '1ª leitura)… ';
             return w.recognize(r.canvas);
-          }).then(function (res) { textos.push(res.data.text); });
+          }).then(function (res) {
+            textos1.push(res.data.text);
+            // 2ª leitura com outro tratamento da imagem: pega linhas que a 1ª perdeu
+            etapaOCR = 'Lendo (' + nome + '2ª leitura)… ';
+            return w.recognize(r.canvas2);
+          }).then(function (res) { textos2.push(res.data.text); });
         });
       }, Promise.resolve());
     }).then(function () {
-      estado.texto = (estado.texto ? estado.texto.trim() + '\n' : '') + textos.join('\n');
+      var partes = (estado.texto || '').split(MARCA);
+      var p1 = (partes[0] || '').trim(), p2 = (partes[1] || '').trim();
+      p1 = (p1 ? p1 + '\n' : '') + textos1.join('\n');
+      p2 = (p2 ? p2 + '\n' : '') + textos2.join('\n');
+      estado.texto = p1 + '\n----- 2ª leitura -----\n' + p2;
       $('textoCupom').value = estado.texto;
       interpretarTexto();
       progresso(1, 'Pronto! Confira os itens abaixo.');
@@ -529,7 +582,7 @@
   }
   function itemRes(l, s, det) {
     return '<div class="item-res"><div class="cab"><b>' + esc(l.lista.nome) + '</b>' + s + '</div>' +
-      (l.cupom ? '<div class="cupomdesc">no cupom: ' + esc(l.cupom.desc) + (l.pelaValor ? ' · ligado pelo valor, confira' : '') + '</div>' : '') +
+      (l.cupom ? '<div class="cupomdesc">no cupom: ' + esc(l.cupom.desc) + (l.doTexto === 'total' ? ' · valor deduzido do total da nota (a linha saiu ilegível), confira' : l.doTexto ? ' · achado no texto do cupom, confira' : l.pelaValor ? ' · ligado pelo valor, confira' : '') + '</div>' : '') +
       '<div class="det">' + det + '</div><button class="link" type="button" data-vinc="' + l.lista.id + '">' +
       (l.cupom ? 'Não é este item?' : 'Escolher no cupom') + '</button></div>';
   }
