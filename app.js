@@ -677,7 +677,7 @@
   }
   function itemRes(l, s, det) {
     return '<div class="item-res"><div class="cab"><b>' + esc(l.lista.nome) + '</b>' + s + '</div>' +
-      (l.cupom ? '<div class="cupomdesc">no cupom: ' + esc(l.cupom.desc) + (l.doTexto === 'total' ? ' · valor deduzido do total da nota (a linha saiu ilegível), confira' : l.doTexto ? ' · achado no texto do cupom, confira' : l.pelaValor ? ' · ligado pelo valor, confira' : '') + '</div>' : '') +
+      (l.cupom ? '<div class="cupomdesc">no cupom: ' + esc(l.cupom.desc) + (l.cupom.ajustado ? ' · valor corrigido pelo total da nota (a foto saiu com um dígito duvidoso), confira' : '') + (l.doTexto === 'total' ? ' · valor deduzido do total da nota (a linha saiu ilegível), confira' : l.doTexto ? ' · achado no texto do cupom, confira' : l.pelaValor ? ' · ligado pelo valor, confira' : '') + '</div>' : '') +
       '<div class="det">' + det + '</div><button class="link" type="button" data-vinc="' + l.lista.id + '">' +
       (l.cupom ? 'Não é este item?' : 'Escolher no cupom') + '</button></div>';
   }

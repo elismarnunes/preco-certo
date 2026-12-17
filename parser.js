@@ -85,6 +85,7 @@
   function interpretarFala(texto) {
     var original = String(texto || '').trim();
     // o ditado do iPhone às vezes escreve preço como horário ("12h29", "12:29") ou com ponto ("12.29")
+    original = original.replace(/(^|[\s,])(ou|hum|uma?)\s+(unidades?|unid|un)\b/gi, '$1 1 $3');
     var t = extensoParaDigitos(original
         .replace(/(\d{1,4})\s*(?:h|:)\s*(\d{2})(?:\s*min(?:utos?)?)?\b/gi, '$1,$2')
         .replace(/(\d{1,4})\s*h(?:oras?)?\b/gi, '$1,00')
@@ -331,7 +332,30 @@
         }
       });
     }
+    // a soma dos itens não bate com o "Valor Total" da nota? Se trocar um único dígito
+    // de um único item resolve, esse item foi mal lido (ex.: 13,89 no lugar de 13,99)
+    if (base.tot.bruto != null && base.itens.length) {
+      var somaIt = arred(base.itens.reduce(function (s2, it) { return s2 + it.total; }, 0));
+      var dif = arred(base.tot.bruto - somaIt);
+      if (Math.abs(dif) >= 0.01 && Math.abs(dif) < base.tot.bruto * 0.5) {
+        var cands = base.itens.filter(function (it) {
+          var novo = arred(it.total + dif);
+          if (!(novo > 0 && difDigitos(novo.toFixed(2), it.total.toFixed(2)) === 1)) return false;
+          // qtd × unitário confirma o total (e qtd ≠ 1): leitura confiável, não mexe
+          if (Math.abs(it.qtd - 1) > 0.001 && Math.abs(it.qtd * it.unit - it.total) <= 0.011) return false;
+          return true;
+        });
+        if (cands.length > 1) base.ajuste = { dif: dif, idx: cands.map(function (it) { return base.itens.indexOf(it); }) };
+        if (cands.length === 1) {
+          var it = cands[0], novoT = arred(it.total + dif);
+          var nu = it.qtd > 0 ? novoT / it.qtd : 0;
+          if (Math.abs(it.qtd * it.unit - it.total) <= 0.02 && Math.abs(nu * 100 - Math.round(nu * 100)) < 0.01) it.unit = arred(nu);
+          it.total = novoT; it.ajustadoPeloTotal = true;
+        }
+      }
+    }
     var c = montarCupom(base.itens, base.tot);
+    if (base.ajuste) c.ajuste = base.ajuste;
     c.linhas = [].concat.apply([], res.map(function (r) { return r.linhas; }));
     return c;
   }
@@ -373,7 +397,10 @@
       }
       if (m && !/(troco|dinheiro|cartao|credito|debito|tribut|ibpt)/.test(ln)) {
         var qtd = num(m[1]), unit = num(m[3]), total = num(m[4]);
-        var antes = l.slice(0, m.index);
+        var antes = l.slice(0, m.index).replace(/[\s,.;:]+$/, '');
+        // layout "DESCRIÇÃO UN QTDE VL.UNIT VL.TOTAL": a unidade vem antes da quantidade
+        var unAntes = antes.match(/\s(UNID|UND|UN|KG|K6|KGS|PC|PCT|CX|LT|L|G|GR|FD|DZ|PT|BJ|FR|EMB|BDJ|CJ|TB|VD|SAC|RL|M|ML)\.?$/i);
+        if (unAntes) { antes = antes.slice(0, unAntes.index); if (!m[2]) m[2] = unAntes[1]; }
         var desc = limparDescricao(antes);
         var mn = antes.match(/^\s*(\d{1,3})\s/);
         if (!temLetras(desc, 3) && pendenteDesc) { desc = pendenteDesc; mn = pendenteRaw.match(/^\s*(\d{1,3})\s/); }
@@ -381,6 +408,12 @@
         // mesma linha lida em duas fotos sobrepostas: ignora repetição
         if (nItem !== null && itens.some(function (x) { return x.n === nItem && Math.abs(x.total - num(m[4])) < 0.005; })) { pendenteDesc = null; continue; }
         // consistência: qtd x unit = total
+        if (!(Math.abs(qtd * unit - total) <= 0.02 + total * 0.002) && unit > 0) {
+          // quantidade com vírgula perdida: "14" no lugar de "0,14" (mesmos dígitos de total ÷ unitário)
+          var qCerta = Math.round(total / unit * 1000) / 1000;
+          var dig = function (v) { return String(v).replace(/\D/g, '').replace(/^0+/, '').replace(/0+$/, ''); };
+          if (qCerta > 0 && Math.abs(qCerta * unit - total) <= 0.011 && dig(qtd) === dig(qCerta)) qtd = qCerta;
+        }
         if (!(Math.abs(qtd * unit - total) <= 0.02 + total * 0.002) && qtd > 0) {
           // unitário com 1 dígito lido errado ("9,69" no lugar de "9,89"): corrige pelo total ÷ qtd
           var u2 = total / qtd;
@@ -483,10 +516,13 @@
       var chave = tokens(it.desc).join(' ') + '|' + arred(it.unit);
       var g = porChave[chave];
       if (!g) {
-        g = porChave[chave] = { chave: chave, desc: it.desc, un: it.un, unit: arred(it.unit), qtd: 0, total: 0, desconto: 0, linhas: 0 };
+        g = porChave[chave] = { chave: chave, desc: it.desc, un: it.un, unit: arred(it.unit), qtd: 0, total: 0, desconto: 0, linhas: 0, ajustado: !!it.ajustadoPeloTotal };
         grupos.push(g);
       }
-      g.qtd = Math.round((g.qtd + (Number(it.qtd) || 0)) * 1000) / 1000;
+      var q = Number(it.qtd) || 0, u = Number(it.unit) || 0, tt = Number(it.total) || 0;
+      // se qtd × unitário não fecha com o total, vale o total cobrado
+      if (u > 0 && tt > 0 && Math.abs(q * u - tt) > 0.02 + tt * 0.002) q = Math.round(tt / u * 1000) / 1000;
+      g.qtd = Math.round((g.qtd + q) * 1000) / 1000;
       g.total = arred(g.total + (Number(it.total) || 0));
       g.desconto = arred(g.desconto + (Number(it.desconto) || 0));
       g.linhas++;
@@ -496,6 +532,23 @@
 
   function comparar(lista, cupom, vinculos) {
     vinculos = vinculos || {};
+    // soma dos itens ≠ total da nota, com mais de um item possível de estar mal lido:
+    // desempata pelo item cujo valor corrigido é o preço da prateleira (e o lido não é)
+    if (cupom && cupom.ajuste && cupom.itens) {
+      var precos = lista.map(function (li) { return arred(Number(li.preco) || 0); });
+      var bate = function (v) { return precos.some(function (p) { return Math.abs(p - v) < 0.005; }); };
+      var escolhidos = cupom.ajuste.idx.filter(function (i) {
+        var it = cupom.itens[i]; if (!it) return false;
+        var nt = arred(it.total + cupom.ajuste.dif), nu = it.qtd > 0 ? arred(nt / it.qtd) : 0;
+        return bate(nu) && !bate(it.unit);
+      });
+      if (escolhidos.length === 1) {
+        var itens2 = cupom.itens.slice(), i0 = escolhidos[0], it0 = itens2[i0];
+        var nt0 = arred(it0.total + cupom.ajuste.dif);
+        itens2[i0] = Object.assign({}, it0, { total: nt0, unit: arred(nt0 / (it0.qtd || 1)), ajustadoPeloTotal: true });
+        cupom = Object.assign({}, cupom, { itens: itens2 });
+      }
+    }
     var itensC = agruparCupom(cupom && cupom.itens);
     var usadosC = {}, par = {};
     // vínculos manuais primeiro (por chave do item do cupom; '' = sem correspondente)
