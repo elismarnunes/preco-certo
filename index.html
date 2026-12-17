@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Preço Certo</title>
+<meta name="description" content="Confira se o preço da prateleira é o mesmo do caixa.">
+<meta name="theme-color" content="#0f766e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Preço Certo">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topo">
+  <h1>Preço Certo</h1>
+  <button id="btnNova" class="btn-texto" type="button">Nova compra</button>
+</header>
+
+<main>
+  <!-- ===== LISTA ===== -->
+  <section id="tab-lista" class="aba ativa" aria-labelledby="t-lista">
+    <div class="cartao destaque">
+      <button id="btnFalar" class="mic" type="button" aria-label="Falar produto">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V22h2v-3.08A7 7 0 0 0 19 12h-2z"/></svg>
+      </button>
+      <p id="dicaFala" class="dica">Toque e diga: <b>“arroz tio joão, 2 unidades, 25,90”</b></p>
+      <p id="ouvindo" class="ouvindo" hidden></p>
+      <button id="btnVozOffline" class="btn-sec pequeno" type="button" hidden>Baixar voz para usar sem internet</button>
+    </div>
+
+    <form id="formItem" class="cartao form-item" autocomplete="off">
+      <label class="campo largo">Produto
+        <input id="fNome" name="nome" type="text" placeholder="Nome do produto" required>
+      </label>
+      <label class="campo">Qtd
+        <input id="fQtd" name="qtd" type="text" inputmode="decimal" value="1" required>
+      </label>
+      <label class="campo">Preço (R$)
+        <input id="fPreco" name="preco" type="text" inputmode="decimal" placeholder="0,00" required>
+      </label>
+      <button class="btn" type="submit" id="btnAdd">Adicionar</button>
+      <details class="digitar">
+        <summary>Ou escreva tudo numa linha (dá para usar o microfone do teclado)</summary>
+        <div class="linha">
+          <input id="fFrase" type="text" placeholder="ex.: leite integral 12 unidades 4,59">
+          <button class="btn-sec" type="button" id="btnFrase">Ler</button>
+        </div>
+      </details>
+    </form>
+
+    <div class="cabecalho-lista">
+      <h2 id="t-lista">Minha lista <span id="qtdItens" class="pilula">0</span></h2>
+      <div class="total-lista">Total: <b id="totalLista">R$ 0,00</b></div>
+    </div>
+    <ul id="lista" class="lista"></ul>
+    <p id="listaVazia" class="vazio">Nenhum produto ainda. Fale ou digite o primeiro.</p>
+  </section>
+
+  <!-- ===== CUPOM ===== -->
+  <section id="tab-cupom" class="aba" aria-labelledby="t-cupom">
+    <h2 id="t-cupom">Cupom fiscal</h2>
+    <div class="cartao">
+      <p class="dica">Fotografe o cupom bem esticado, com boa luz e de perto. Cupom comprido? Tire várias fotos, uma parte de cada vez, de cima para baixo.</p>
+      <div class="botoes">
+        <label class="btn">📷 Fotografar
+          <input id="inCamera" type="file" accept="image/*" capture="environment" hidden>
+        </label>
+        <label class="btn-sec">🖼️ Da galeria
+          <input id="inGaleria" type="file" accept="image/*" multiple hidden>
+        </label>
+      </div>
+      <div id="progresso" class="progresso" hidden>
+        <div class="barra"><span id="barra"></span></div>
+        <p id="progTexto">Lendo…</p>
+      </div>
+      <div id="miniaturas" class="miniaturas"></div>
+    </div>
+
+    <div id="cupomDados" hidden>
+      <div class="cartao totais-cupom">
+        <label class="campo">Total dos itens<input id="cBruto" inputmode="decimal"></label>
+        <label class="campo">Descontos<input id="cDesc" inputmode="decimal"></label>
+        <label class="campo">Valor pago<input id="cPago" inputmode="decimal"></label>
+      </div>
+      <p class="dica">Confira o que foi lido. Toque num item para corrigir.</p>
+      <ul id="itensCupom" class="lista cupom"></ul>
+      <div class="botoes">
+        <button id="btnAddCupom" class="btn-sec" type="button">+ Item manual</button>
+        <button id="btnComparar" class="btn" type="button">Comparar ➜</button>
+      </div>
+    </div>
+
+    <details class="cartao">
+      <summary>Texto lido do cupom (pode corrigir e reler)</summary>
+      <textarea id="textoCupom" rows="10" spellcheck="false" placeholder="O texto lido aparece aqui. Também pode colar ou digitar."></textarea>
+      <div class="botoes">
+        <button id="btnReler" class="btn-sec" type="button">Interpretar texto</button>
+        <button id="btnLimparCupom" class="btn-texto perigo" type="button">Apagar cupom</button>
+      </div>
+    </details>
+  </section>
+
+  <!-- ===== RESULTADO ===== -->
+  <section id="tab-resultado" class="aba" aria-labelledby="t-res">
+    <h2 id="t-res">Conferência</h2>
+    <div id="resultado"></div>
+  </section>
+</main>
+
+<nav class="abas" role="tablist">
+  <button role="tab" data-aba="lista" class="ativa" type="button"><span>🛒</span>Lista</button>
+  <button role="tab" data-aba="cupom" type="button"><span>🧾</span>Cupom</button>
+  <button role="tab" data-aba="resultado" type="button"><span>✅</span>Conferir</button>
+</nav>
+
+<!-- editar item da lista -->
+<dialog id="dlgLista">
+  <form method="dialog" class="dlg">
+    <h3>Editar produto</h3>
+    <label class="campo">Produto<input id="eNome" type="text"></label>
+    <div class="linha">
+      <label class="campo">Qtd<input id="eQtd" inputmode="decimal"></label>
+      <label class="campo">Preço (R$)<input id="ePreco" inputmode="decimal"></label>
+    </div>
+    <div class="botoes">
+      <button value="apagar" class="btn-texto perigo">Apagar</button>
+      <span class="espaco"></span>
+      <button value="cancelar" class="btn-sec">Cancelar</button>
+      <button value="salvar" class="btn">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- editar item do cupom -->
+<dialog id="dlgCupom">
+  <form method="dialog" class="dlg">
+    <h3>Item do cupom</h3>
+    <label class="campo">Descrição<input id="cdDesc" type="text"></label>
+    <div class="linha">
+      <label class="campo">Qtd<input id="cdQtd" inputmode="decimal"></label>
+      <label class="campo">Unitário<input id="cdUnit" inputmode="decimal"></label>
+    </div>
+    <div class="linha">
+      <label class="campo">Total<input id="cdTotal" inputmode="decimal"></label>
+      <label class="campo">Desconto no item<input id="cdDescItem" inputmode="decimal"></label>
+    </div>
+    <div class="botoes">
+      <button value="apagar" class="btn-texto perigo">Apagar</button>
+      <span class="espaco"></span>
+      <button value="cancelar" class="btn-sec">Cancelar</button>
+      <button value="salvar" class="btn">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- trocar correspondência -->
+<dialog id="dlgVinculo">
+  <form method="dialog" class="dlg">
+    <h3>Qual item do cupom é <span id="vNome"></span>?</h3>
+    <select id="vSelect"></select>
+    <div class="botoes">
+      <span class="espaco"></span>
+      <button value="cancelar" class="btn-sec">Cancelar</button>
+      <button value="salvar" class="btn">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast" role="status" hidden><span id="toastTxt"></span><button id="toastBtn" type="button"></button></div>
+
+<script src="vendor/tesseract/tesseract.min.js"></script>
+<script src="parser.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

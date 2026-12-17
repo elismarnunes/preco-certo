@@ -1,0 +1,440 @@
+/* Preço Certo — interface */
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var CHAVE = 'precocerto:v1';
+
+  // ---------- estado ----------
+  var estado = carregar();
+  function carregar() {
+    try {
+      var s = JSON.parse(localStorage.getItem(CHAVE));
+      if (s && Array.isArray(s.lista)) return Object.assign({ cupom: null, texto: '', vinculos: {} }, s);
+    } catch (e) { /* ignora */ }
+    return { lista: [], cupom: null, texto: '', vinculos: {} };
+  }
+  function salvar() { try { localStorage.setItem(CHAVE, JSON.stringify(estado)); } catch (e) { toast('Não foi possível salvar no aparelho.'); } }
+  function novoId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function n(v) { var x = PC.num(v); return isNaN(x) ? 0 : x; }
+  function dec(v) { return (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+
+  // ---------- abas ----------
+  var botoesAba = document.querySelectorAll('nav.abas button');
+  function irPara(aba) {
+    botoesAba.forEach(function (b) { b.classList.toggle('ativa', b.dataset.aba === aba); });
+    document.querySelectorAll('.aba').forEach(function (s) { s.classList.toggle('ativa', s.id === 'tab-' + aba); });
+    if (aba === 'resultado') renderResultado();
+    window.scrollTo(0, 0);
+  }
+  botoesAba.forEach(function (b) { b.addEventListener('click', function () { irPara(b.dataset.aba); }); });
+
+  // ---------- toast ----------
+  var toastTimer;
+  function toast(msg, acao, fn) {
+    $('toastTxt').textContent = msg;
+    $('toastBtn').textContent = acao || '';
+    $('toastBtn').onclick = function () { $('toast').hidden = true; if (fn) fn(); };
+    $('toast').hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { $('toast').hidden = true; }, acao ? 6000 : 3000);
+  }
+
+  // ---------- lista ----------
+  function adicionar(item, avisar) {
+    var novo = { id: novoId(), nome: item.nome, qtd: item.qtd || 1, preco: PC.arred(item.preco) };
+    estado.lista.unshift(novo);
+    salvar(); renderLista();
+    if (avisar) toast('Adicionado: ' + novo.nome + ' — ' + PC.fmtQtd(novo.qtd) + ' × ' + PC.brl(novo.preco), 'Desfazer', function () {
+      estado.lista = estado.lista.filter(function (x) { return x.id !== novo.id; }); salvar(); renderLista();
+    });
+  }
+  function renderLista() {
+    var ul = $('lista');
+    ul.innerHTML = estado.lista.map(function (it) {
+      return '<li data-id="' + it.id + '"><div class="nome"><b>' + esc(it.nome) + '</b><span class="sub">' + PC.fmtQtd(it.qtd) + ' × ' + PC.brl(it.preco) +
+        '</span></div><div class="valor">' + PC.brl(it.qtd * it.preco) + '</div></li>';
+    }).join('');
+    var total = estado.lista.reduce(function (s, it) { return s + it.qtd * it.preco; }, 0);
+    $('totalLista').textContent = PC.brl(total);
+    $('qtdItens').textContent = estado.lista.length;
+    $('listaVazia').hidden = estado.lista.length > 0;
+  }
+  $('lista').addEventListener('click', function (e) {
+    var li = e.target.closest('li'); if (!li) return;
+    var it = estado.lista.find(function (x) { return x.id === li.dataset.id; }); if (!it) return;
+    $('eNome').value = it.nome; $('eQtd').value = PC.fmtQtd(it.qtd); $('ePreco').value = dec(it.preco);
+    var dlg = $('dlgLista');
+    dlg.onclose = function () {
+      if (dlg.returnValue === 'salvar') {
+        it.nome = $('eNome').value.trim() || it.nome; it.qtd = n($('eQtd').value) || 1; it.preco = PC.arred(n($('ePreco').value));
+      } else if (dlg.returnValue === 'apagar') {
+        var idx = estado.lista.indexOf(it); estado.lista.splice(idx, 1);
+        toast('Apagado: ' + it.nome, 'Desfazer', function () { estado.lista.splice(idx, 0, it); salvar(); renderLista(); });
+      }
+      salvar(); renderLista();
+    };
+    dlg.showModal();
+  });
+
+  $('formItem').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var nome = $('fNome').value.trim(), qtd = n($('fQtd').value), preco = n($('fPreco').value);
+    if (!nome) { $('fNome').focus(); return; }
+    if (!(preco > 0)) { toast('Informe o preço da prateleira.'); $('fPreco').focus(); return; }
+    adicionar({ nome: nome, qtd: qtd > 0 ? qtd : 1, preco: preco }, true);
+    $('fNome').value = ''; $('fQtd').value = '1'; $('fPreco').value = '';
+  });
+
+  // texto falado ou digitado numa linha
+  function processarFrase(texto) {
+    var r = PC.interpretarFala(texto);
+    if (r.completo) { adicionar(r, true); return true; }
+    // incompleto: preenche o formulário para completar
+    $('fNome').value = r.nome || ''; $('fQtd').value = PC.fmtQtd(r.qtd);
+    $('fPreco').value = r.preco != null ? dec(r.preco) : '';
+    toast(r.nome ? 'Não entendi o preço. Complete e toque em Adicionar.' : 'Não entendi o produto. Complete e toque em Adicionar.');
+    (r.nome ? $('fPreco') : $('fNome')).focus();
+    return false;
+  }
+  $('btnFrase').addEventListener('click', function () {
+    var t = $('fFrase').value.trim(); if (!t) return;
+    if (processarFrase(t)) $('fFrase').value = '';
+  });
+  $('fFrase').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); $('btnFrase').click(); } });
+
+  // ---------- voz ----------
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var reconhecendo = null, usarLocal = false;
+  if (!SR) {
+    $('dicaFala').innerHTML = 'Este navegador não reconhece voz direto. Use o <b>microfone do teclado</b> no campo abaixo (“Ou escreva tudo numa linha”).';
+    $('btnFalar').disabled = true; $('btnFalar').style.opacity = .4;
+  }
+  // Chrome recente: reconhecimento no próprio aparelho (funciona sem internet).
+  // Verificado só no primeiro toque no microfone.
+  var opts = { langs: ['pt-BR'], processLocally: true }, vozVerificada = false;
+  function verificarVozLocal() {
+    if (vozVerificada || !SR || typeof SR.available !== 'function' || navigator.webdriver) return;
+    vozVerificada = true;
+    SR.available(opts).then(function (st) {
+      if (st === 'available') usarLocal = true;
+      else if ((st === 'downloadable' || st === 'downloading') && typeof SR.install === 'function') $('btnVozOffline').hidden = false;
+    }).catch(function () {});
+  }
+  if (SR) {
+    $('btnVozOffline').addEventListener('click', function () {
+      $('btnVozOffline').textContent = 'Baixando…';
+      SR.install(opts).then(function (ok) {
+        if (ok) { usarLocal = true; $('btnVozOffline').hidden = true; toast('Voz off-line pronta!'); }
+        else { $('btnVozOffline').textContent = 'Tentar baixar de novo'; toast('Não foi possível baixar agora.'); }
+      }).catch(function () { $('btnVozOffline').textContent = 'Tentar baixar de novo'; });
+    });
+  }
+  $('btnFalar').addEventListener('click', function () {
+    if (reconhecendo) { reconhecendo.stop(); return; }
+    verificarVozLocal();
+    var rec = new SR();
+    rec.lang = 'pt-BR'; rec.interimResults = true; rec.maxAlternatives = 1; rec.continuous = false;
+    if (usarLocal) { try { rec.processLocally = true; } catch (e) { /* ignora */ } }
+    var final = '';
+    rec.onstart = function () { $('btnFalar').classList.add('gravando'); $('ouvindo').hidden = false; $('ouvindo').textContent = 'Ouvindo…'; };
+    rec.onresult = function (ev) {
+      var parcial = '';
+      for (var i = ev.resultIndex; i < ev.results.length; i++) {
+        if (ev.results[i].isFinal) final += ev.results[i][0].transcript + ' ';
+        else parcial += ev.results[i][0].transcript;
+      }
+      $('ouvindo').textContent = '“' + (final + parcial).trim() + '”';
+    };
+    rec.onerror = function (ev) {
+      var msg = {
+        'not-allowed': 'Permita o uso do microfone para este app.',
+        'service-not-allowed': 'Reconhecimento de voz indisponível. Use o microfone do teclado.',
+        'network': 'Sem internet para reconhecer voz. Use o microfone do teclado (funciona off-line) ou baixe a voz off-line.',
+        'no-speech': 'Não ouvi nada. Tente de novo.',
+        'language-not-supported': 'Português não disponível no reconhecimento de voz deste aparelho.'
+      }[ev.error] || ('Erro no reconhecimento de voz: ' + ev.error);
+      toast(msg);
+    };
+    rec.onend = function () {
+      reconhecendo = null;
+      $('btnFalar').classList.remove('gravando');
+      if (final.trim()) { $('ouvindo').textContent = '“' + final.trim() + '”'; processarFrase(final.trim()); }
+      else $('ouvindo').hidden = true;
+    };
+    reconhecendo = rec;
+    try { rec.start(); } catch (e) { reconhecendo = null; toast('Não foi possível iniciar o microfone.'); }
+  });
+
+  // ---------- cupom: OCR ----------
+  var workerPromise = null;
+  function simdOk() {
+    try { return WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11])); }
+    catch (e) { return false; }
+  }
+  function obterWorker() {
+    if (!workerPromise) {
+      var base = new URL('vendor/tesseract/', location.href).href;
+      workerPromise = Tesseract.createWorker('por', 1, {
+        workerPath: base + 'worker.min.js',
+        corePath: base + 'core/' + (simdOk() ? 'tesseract-core-simd-lstm.wasm.js' : 'tesseract-core-lstm.wasm.js'),
+        langPath: base + 'lang',
+        gzip: true,
+        logger: function (m) {
+          if (m.status === 'recognizing text') progresso(m.progress, 'Lendo o cupom… ' + Math.round(m.progress * 100) + '%');
+          else if (/load|initializ/i.test(m.status)) progresso(0.02, 'Preparando leitor…');
+        }
+      }).then(function (w) {
+        return w.setParameters({ tessedit_pageseg_mode: '4', preserve_interword_spaces: '1' }).then(function () { return w; });
+      }).catch(function (err) { workerPromise = null; throw err; });
+    }
+    return workerPromise;
+  }
+  function progresso(p, txt) {
+    $('progresso').hidden = false; $('barra').style.width = Math.round(p * 100) + '%'; if (txt) $('progTexto').textContent = txt;
+  }
+
+  // reduz/aumenta a foto, deixa em tons de cinza e com mais contraste
+  function prepararImagem(arquivo) {
+    return new Promise(function (ok, falha) {
+      var url = URL.createObjectURL(arquivo), img = new Image();
+      img.onload = function () {
+        var alvo = 1800, w = img.naturalWidth, h = img.naturalHeight;
+        var esc = Math.min(1, Math.max(alvo / Math.min(w, h * 3), 0.25));
+        if (Math.max(w, h) * esc > 4000) esc = 4000 / Math.max(w, h);
+        var cw = Math.round(w * esc), ch = Math.round(h * esc);
+        var cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+        var cx = cv.getContext('2d'); cx.drawImage(img, 0, 0, cw, ch);
+        var d = cx.getImageData(0, 0, cw, ch), px = d.data, hist = new Uint32Array(256), i, g;
+        for (i = 0; i < px.length; i += 4) { g = (px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114) | 0; px[i] = g; hist[g]++; }
+        // estica o contraste entre os percentis 2% e 98%
+        var tot = cw * ch, acc = 0, lo = 0, hi = 255;
+        for (i = 0; i < 256; i++) { acc += hist[i]; if (acc > tot * 0.02) { lo = i; break; } }
+        acc = 0; for (i = 255; i >= 0; i--) { acc += hist[i]; if (acc > tot * 0.02) { hi = i; break; } }
+        var amp = Math.max(1, hi - lo);
+        for (i = 0; i < px.length; i += 4) { g = Math.max(0, Math.min(255, ((px[i] - lo) * 255 / amp) | 0)); px[i] = px[i + 1] = px[i + 2] = g; }
+        cx.putImageData(d, 0, 0);
+        URL.revokeObjectURL(url);
+        ok({ canvas: cv, miniatura: cv.toDataURL('image/jpeg', 0.4) });
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); falha(new Error('Imagem inválida')); };
+      img.src = url;
+    });
+  }
+
+  var ocupado = false;
+  function lerFotos(arquivos) {
+    arquivos = Array.prototype.slice.call(arquivos || []);
+    if (!arquivos.length || ocupado) return;
+    ocupado = true;
+    progresso(0.01, 'Preparando leitor…');
+    var textos = [];
+    obterWorker().then(function (w) {
+      return arquivos.reduce(function (p, arq, i) {
+        return p.then(function () {
+          return prepararImagem(arq).then(function (r) {
+            var im = document.createElement('img'); im.src = r.miniatura; $('miniaturas').appendChild(im);
+            progresso(0.05, 'Lendo foto ' + (i + 1) + ' de ' + arquivos.length + '…');
+            return w.recognize(r.canvas);
+          }).then(function (res) { textos.push(res.data.text); });
+        });
+      }, Promise.resolve());
+    }).then(function () {
+      estado.texto = (estado.texto ? estado.texto.trim() + '\n' : '') + textos.join('\n');
+      $('textoCupom').value = estado.texto;
+      interpretarTexto();
+      progresso(1, 'Pronto! Confira os itens abaixo.');
+      if (estado.cupom && !estado.cupom.itens.length) toast('Não achei itens na foto. Tente de mais perto, com o cupom reto e bem iluminado.');
+    }).catch(function (err) {
+      console.error(err);
+      $('progTexto').textContent = 'Erro ao ler: ' + (err && err.message || err);
+      toast('Não foi possível ler a foto. Abra o app uma vez com internet para baixar o leitor.');
+    }).then(function () { ocupado = false; });
+  }
+  $('inCamera').addEventListener('change', function (e) { lerFotos(e.target.files); e.target.value = ''; });
+  $('inGaleria').addEventListener('change', function (e) { lerFotos(e.target.files); e.target.value = ''; });
+
+  function interpretarTexto() {
+    estado.texto = $('textoCupom').value;
+    estado.cupom = PC.interpretarCupom(estado.texto);
+    estado.vinculos = {};
+    salvar(); renderCupom();
+  }
+  $('btnReler').addEventListener('click', function () { interpretarTexto(); toast(estado.cupom.itens.length + ' itens encontrados.'); });
+  $('btnLimparCupom').addEventListener('click', function () {
+    if (!confirm('Apagar o cupom lido?')) return;
+    estado.cupom = null; estado.texto = ''; estado.vinculos = {};
+    $('textoCupom').value = ''; $('miniaturas').innerHTML = ''; $('progresso').hidden = true;
+    salvar(); renderCupom();
+  });
+
+  function renderCupom() {
+    var c = estado.cupom;
+    $('cupomDados').hidden = !c;
+    if (!c) return;
+    $('cBruto').value = dec(c.bruto); $('cDesc').value = dec(c.desconto); $('cPago').value = dec(c.pago);
+    $('itensCupom').innerHTML = c.itens.map(function (it, i) {
+      return '<li data-i="' + i + '"' + (it.conferir ? ' class="alerta"' : '') + '><div class="nome"><b>' + esc(it.desc) + '</b><span class="sub">' +
+        PC.fmtQtd(it.qtd) + ' ' + esc(it.un || '') + ' × ' + PC.brl(it.unit) + (it.desconto ? ' · desconto ' + PC.brl(it.desconto) : '') +
+        (it.conferir ? ' · ⚠️ conferir' : '') + '</span></div><div class="valor">' + PC.brl(it.total) + '</div></li>';
+    }).join('') || '<li class="vazio">Nenhum item encontrado. Corrija o texto abaixo ou adicione manualmente.</li>';
+  }
+  ['cBruto', 'cDesc', 'cPago'].forEach(function (id) {
+    $(id).addEventListener('change', function () {
+      var c = estado.cupom; if (!c) return;
+      c.bruto = PC.arred(n($('cBruto').value)); c.desconto = PC.arred(n($('cDesc').value));
+      if (id === 'cPago') c.pago = PC.arred(n($('cPago').value));
+      else c.pago = PC.arred(c.bruto - c.desconto);
+      salvar(); renderCupom();
+    });
+  });
+  function editarItemCupom(i) {
+    var c = estado.cupom, novo = i < 0;
+    var it = novo ? { desc: '', qtd: 1, un: 'UN', unit: 0, total: 0, desconto: 0 } : c.itens[i];
+    $('cdDesc').value = it.desc; $('cdQtd').value = PC.fmtQtd(it.qtd); $('cdUnit').value = dec(it.unit);
+    $('cdTotal').value = dec(it.total); $('cdDescItem').value = dec(it.desconto || 0);
+    var dlg = $('dlgCupom');
+    dlg.onclose = function () {
+      if (dlg.returnValue === 'salvar') {
+        var q = n($('cdQtd').value) || 1, u = n($('cdUnit').value), t = n($('cdTotal').value);
+        if (!t && u) t = q * u;
+        if (!u && t) u = t / q;
+        Object.assign(it, { desc: $('cdDesc').value.trim() || 'Item', qtd: q, unit: PC.arred(u), total: PC.arred(t), desconto: PC.arred(n($('cdDescItem').value)), conferir: false });
+        if (novo) c.itens.push(it);
+        PC.recalcularCupom(c);
+      } else if (dlg.returnValue === 'apagar' && !novo) {
+        c.itens.splice(i, 1); PC.recalcularCupom(c);
+      } else return;
+      salvar(); renderCupom();
+    };
+    dlg.showModal();
+  }
+  $('itensCupom').addEventListener('click', function (e) { var li = e.target.closest('li[data-i]'); if (li) editarItemCupom(+li.dataset.i); });
+  $('btnAddCupom').addEventListener('click', function () {
+    if (!estado.cupom) { estado.cupom = { itens: [], bruto: 0, desconto: 0, pago: 0 }; }
+    editarItemCupom(-1);
+  });
+  $('btnComparar').addEventListener('click', function () { irPara('resultado'); });
+
+  // ---------- resultado ----------
+  var ultimoResultado = null;
+  function selo(cls, txt) { return '<span class="selo s-' + cls + '">' + txt + '</span>'; }
+  function renderResultado() {
+    var el = $('resultado');
+    if (!estado.lista.length) { el.innerHTML = '<p class="vazio">Monte sua lista na aba 🛒 Lista primeiro.</p>'; return; }
+    if (!estado.cupom || !estado.cupom.itens.length) { el.innerHTML = '<p class="vazio">Leia o cupom fiscal na aba 🧾 Cupom para comparar.</p>'; return; }
+    var r = ultimoResultado = PC.comparar(estado.lista, estado.cupom, estado.vinculos);
+    var h = '';
+
+    // 1) total geral
+    var v;
+    if (r.totalStatus === 'ok') v = '<div class="veredito v-ok">✅ O total pago bate com a sua lista.</div>';
+    else if (r.totalStatus === 'ok-desconto') v = '<div class="veredito v-ok">✅ O total pago bate com a sua lista.<small>Alguns itens passaram com preço cheio no caixa, mas o desconto de ' + PC.brl(r.desconto) + ' no final da nota compensou.</small></div>';
+    else if (r.totalStatus === 'pagou-mais') v = '<div class="veredito v-ruim">⚠️ Você pagou ' + PC.brl(r.difTotal) + ' a mais que o total da lista.</div>';
+    else v = '<div class="veredito v-info">ℹ️ Você pagou ' + PC.brl(-r.difTotal) + ' a menos que o total da lista.</div>';
+    var temDiferencaDeItens = r.extras.length || r.linhas.some(function (l) { return !l.cupom; });
+    if (temDiferencaDeItens && r.totalStatus !== 'ok' && r.totalStatus !== 'ok-desconto') {
+      var d = r.difCorrespondentes;
+      v += '<div class="veredito ' + (Math.abs(d) <= 0.01 ? 'v-ok' : d > 0 ? 'v-ruim' : 'v-info') + '">' +
+        'Considerando só os produtos que estão na lista e no cupom: ' +
+        (Math.abs(d) <= 0.01 ? 'os valores batem.' : d > 0 ? PC.brl(d) + ' a mais.' : PC.brl(-d) + ' a menos.') +
+        '<small>A lista e o cupom não têm exatamente os mesmos produtos (veja o passo 4).</small></div>';
+    }
+    h += passo(1, 'Valor total geral', v +
+      '<table class="tab-tot">' +
+      '<tr><td>Total da sua lista (prateleira)</td><td>' + PC.brl(r.totalLista) + '</td></tr>' +
+      '<tr><td>Total dos itens no cupom</td><td>' + PC.brl(r.bruto) + '</td></tr>' +
+      '<tr><td>Descontos na nota</td><td>− ' + PC.brl(r.desconto) + '</td></tr>' +
+      '<tr class="forte"><td>Valor pago</td><td>' + PC.brl(r.pago) + '</td></tr>' +
+      '<tr><td>Diferença (pago − lista)</td><td>' + (r.difTotal > 0 ? '+' : '') + PC.brl(r.difTotal) + '</td></tr></table>');
+
+    // 2) preço unitário
+    var peso = function (l) { return l.unitStatus === 'mais-caro' ? 0 : l.qtdStatus !== 'ok' ? 1 : l.unitStatus === 'ok-desconto-geral' ? 2 : 3; };
+    var enc = r.linhas.filter(function (l) { return l.cupom; }).sort(function (a, b) { return peso(a) - peso(b); });
+    var hu = enc.map(function (l) {
+      var s, det = 'Prateleira ' + PC.brl(l.lista.preco) + ' · Caixa ' + PC.brl(l.cupom.unit);
+      if (l.unitStatus === 'ok') s = selo('ok', 'Igual');
+      else if (l.unitStatus === 'ok-desconto-item') { s = selo('ok', 'OK c/ desconto'); det += '<br>Passou mais caro, mas teve desconto de ' + PC.brl(l.cupom.desconto) + ' no item (sai ' + PC.brl(l.unitEfetivo) + ' cada).'; }
+      else if (l.unitStatus === 'ok-desconto-geral') { s = selo('aviso', 'Compensado'); det += '<br>Passou ' + PC.brl(l.difUnit) + ' mais caro, mas o desconto no final da nota cobre a diferença.'; }
+      else if (l.unitStatus === 'mais-caro') { s = selo('ruim', '+' + PC.brl(l.difUnitEfetivo) + ' cada'); det += '<br><b>Cobrado ' + PC.brl(l.cobradoAMais) + ' a mais</b>' + (l.possivelDescontoGeral ? ' (o desconto do final da nota não cobre tudo).' : '.'); }
+      else { s = selo('info', PC.brl(l.difUnit) + ' cada'); det += '<br>Saiu mais barato no caixa.'; }
+      return itemRes(l, s, det);
+    }).join('');
+    h += passo(2, 'Preço unitário', hu || '<p class="dica">Nenhum produto da lista foi encontrado no cupom.</p>');
+
+    // 3) quantidade
+    var hq = enc.map(function (l) {
+      var s, det = 'Lista ' + PC.fmtQtd(l.lista.qtd) + ' · Cupom ' + PC.fmtQtd(l.cupom.qtd) + (l.cupom.linhas > 1 ? ' (em ' + l.cupom.linhas + ' linhas)' : '');
+      if (l.qtdStatus === 'ok') s = selo('ok', 'Igual');
+      else if (l.qtdStatus === 'a-mais') { s = selo('ruim', '+' + PC.fmtQtd(l.difQtd) + ' no cupom'); det += '<br><b>Cobrado ' + PC.brl(l.difQtd * l.cupom.unit) + ' por quantidade a mais.</b>'; }
+      else { s = selo('aviso', PC.fmtQtd(l.difQtd) + ' no cupom'); det += '<br>Passou menos do que você anotou. Confira se ficou algo para trás.'; }
+      return itemRes(l, s, det);
+    }).join('');
+    h += passo(3, 'Quantidade', hq || '<p class="dica">Nada para comparar.</p>');
+
+    // 4) sem correspondência
+    var aus = r.linhas.filter(function (l) { return !l.cupom; });
+    var h4 = '';
+    if (aus.length) h4 += '<p><b>Da sua lista, não achei no cupom:</b></p>' + aus.map(function (l) {
+      return itemRes(l, selo('aviso', 'Não achei'), PC.fmtQtd(l.lista.qtd) + ' × ' + PC.brl(l.lista.preco) + ' — talvez não tenha passado, ou o nome no cupom é bem diferente.');
+    }).join('');
+    if (r.extras.length) h4 += '<p><b>No cupom, mas não na sua lista:</b></p>' + r.extras.map(function (e) {
+      var g = r.grupos[e.idxCupom];
+      return '<div class="item-res"><div class="cab"><b>' + esc(g.desc) + '</b>' + selo('aviso', PC.brl(g.total)) + '</div><div class="det">' +
+        PC.fmtQtd(g.qtd) + ' × ' + PC.brl(g.unit) + ' — confira se você levou este produto.</div></div>';
+    }).join('');
+    if (h4) h += passo(4, 'Produtos sem par', h4);
+
+    var problemas = r.linhas.filter(function (l) { return l.status === 'problema'; }).length;
+    h = (problemas ? '<div class="veredito v-ruim">' + problemas + ' produto(s) com diferença. Leve o cupom ao atendimento.</div>'
+      : '<div class="veredito v-ok">Nenhuma diferença de preço ou quantidade nos produtos encontrados.</div>') + h;
+    el.innerHTML = h;
+  }
+  function passo(num, titulo, corpo) {
+    return '<div class="passo"><h3><span class="n">' + num + '</span>' + titulo + '</h3><div class="corpo">' + corpo + '</div></div>';
+  }
+  function itemRes(l, s, det) {
+    return '<div class="item-res"><div class="cab"><b>' + esc(l.lista.nome) + '</b>' + s + '</div>' +
+      (l.cupom ? '<div class="cupomdesc">no cupom: ' + esc(l.cupom.desc) + '</div>' : '') +
+      '<div class="det">' + det + '</div><button class="link" type="button" data-vinc="' + l.lista.id + '">' +
+      (l.cupom ? 'Não é este item?' : 'Escolher no cupom') + '</button></div>';
+  }
+  $('resultado').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-vinc]'); if (!b || !ultimoResultado) return;
+    var li = estado.lista.find(function (x) { return x.id === b.dataset.vinc; }); if (!li) return;
+    var atual = ultimoResultado.linhas.find(function (l) { return l.lista.id === li.id; });
+    $('vNome').textContent = li.nome;
+    $('vSelect').innerHTML = '<option value="">— Não está no cupom —</option>' + ultimoResultado.grupos.map(function (g, k) {
+      return '<option value="' + esc(g.chave) + '"' + (atual && atual.idxCupom === k ? ' selected' : '') + '>' + esc(g.desc) + ' — ' + PC.fmtQtd(g.qtd) + ' × ' + PC.brl(g.unit) + '</option>';
+    }).join('');
+    var dlg = $('dlgVinculo');
+    dlg.onclose = function () {
+      if (dlg.returnValue !== 'salvar') return;
+      var chave = $('vSelect').value;
+      // libera o item do cupom se outro produto da lista estava ligado a ele
+      Object.keys(estado.vinculos).forEach(function (k) { if (chave && estado.vinculos[k] === chave) delete estado.vinculos[k]; });
+      ultimoResultado.linhas.forEach(function (l) {
+        if (chave && l.lista.id !== li.id && l.idxCupom >= 0 && ultimoResultado.grupos[l.idxCupom].chave === chave) estado.vinculos[l.lista.id] = '';
+      });
+      estado.vinculos[li.id] = chave;
+      salvar(); renderResultado();
+    };
+    dlg.showModal();
+  });
+
+  // ---------- nova compra ----------
+  $('btnNova').addEventListener('click', function () {
+    if ((estado.lista.length || estado.cupom) && !confirm('Começar uma nova compra? A lista e o cupom atuais serão apagados.')) return;
+    estado = { lista: [], cupom: null, texto: '', vinculos: {} };
+    $('textoCupom').value = ''; $('miniaturas').innerHTML = ''; $('progresso').hidden = true;
+    salvar(); renderLista(); renderCupom(); irPara('lista');
+  });
+
+  // ---------- início ----------
+  $('textoCupom').value = estado.texto || '';
+  renderLista(); renderCupom();
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('SW', e); });
+  }
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
+})();
