@@ -108,7 +108,7 @@
 
   // ---------- voz ----------
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  var reconhecendo = null, usarLocal = false;
+  var usarLocal = false;
   if (!SR) {
     $('dicaFala').innerHTML = 'Este navegador não reconhece voz direto. Use o <b>microfone do teclado</b> no campo abaixo (“Ou escreva tudo numa linha”).';
     $('btnFalar').disabled = true; $('btnFalar').style.opacity = .4;
@@ -133,40 +133,53 @@
       }).catch(function () { $('btnVozOffline').textContent = 'Tentar baixar de novo'; });
     });
   }
+  // Cada toque cria uma sessão nova. Não dependemos do evento "fim" do navegador
+  // (no iPhone ele às vezes não chega a partir da 2ª vez): registramos o produto
+  // quando a pessoa para de falar, quando toca de novo no botão ou após um limite de tempo.
+  var sessao = null;
+  var MSG_ERRO = {
+    'not-allowed': 'Permita o uso do microfone para este app.',
+    'service-not-allowed': 'Reconhecimento de voz indisponível. Use o microfone do teclado.',
+    'network': 'Sem internet para reconhecer voz. Use o microfone do teclado (funciona off-line) ou baixe a voz off-line.',
+    'no-speech': 'Não ouvi nada. Tente de novo.',
+    'audio-capture': 'Não consegui usar o microfone. Feche outros apps que estejam usando o microfone.',
+    'language-not-supported': 'Português não disponível no reconhecimento de voz deste aparelho.'
+  };
+  function encerrarSessao(s, erro) {
+    if (!s || s.fim) return;
+    s.fim = true;
+    clearTimeout(s.tSilencio); clearTimeout(s.tLimite);
+    try { s.rec.onresult = s.rec.onend = s.rec.onerror = s.rec.onstart = null; s.rec.abort(); } catch (e) { /* ignora */ }
+    if (sessao === s) sessao = null;
+    $('btnFalar').classList.remove('gravando');
+    var texto = s.texto.trim();
+    if (texto) { $('ouvindo').hidden = false; $('ouvindo').textContent = '“' + texto + '”'; processarFrase(texto); }
+    else { $('ouvindo').hidden = true; if (erro && erro !== 'aborted') toast(MSG_ERRO[erro] || ('Erro no reconhecimento de voz: ' + erro)); }
+  }
   $('btnFalar').addEventListener('click', function () {
-    if (reconhecendo) { reconhecendo.stop(); return; }
+    if (sessao) { encerrarSessao(sessao); return; }   // 2º toque: termina e registra
     verificarVozLocal();
-    var rec = new SR();
+    var rec;
+    try { rec = new SR(); } catch (e) { toast('Não foi possível iniciar o microfone.'); return; }
     rec.lang = 'pt-BR'; rec.interimResults = true; rec.maxAlternatives = 1; rec.continuous = false;
     if (usarLocal) { try { rec.processLocally = true; } catch (e) { /* ignora */ } }
-    var final = '';
-    rec.onstart = function () { $('btnFalar').classList.add('gravando'); $('ouvindo').hidden = false; $('ouvindo').textContent = 'Ouvindo…'; };
+    var s = sessao = { rec: rec, texto: '', fim: false };
+    $('btnFalar').classList.add('gravando'); $('ouvindo').hidden = false; $('ouvindo').textContent = 'Ouvindo…';
+    s.tLimite = setTimeout(function () { encerrarSessao(s, 'no-speech'); }, 15000);
     rec.onresult = function (ev) {
-      var parcial = '';
-      for (var i = ev.resultIndex; i < ev.results.length; i++) {
-        if (ev.results[i].isFinal) final += ev.results[i][0].transcript + ' ';
-        else parcial += ev.results[i][0].transcript;
-      }
-      $('ouvindo').textContent = '“' + (final + parcial).trim() + '”';
+      if (s.fim) return;
+      // junta todos os resultados (no iPhone eles vêm acumulados e nem sempre marcados como finais)
+      var t = '';
+      for (var i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript + ' ';
+      s.texto = t.replace(/\s+/g, ' ').trim();
+      $('ouvindo').textContent = '“' + s.texto + '”';
+      var ultimoFinal = ev.results.length && ev.results[ev.results.length - 1].isFinal;
+      clearTimeout(s.tSilencio);
+      s.tSilencio = setTimeout(function () { encerrarSessao(s); }, ultimoFinal ? 300 : 1800);
     };
-    rec.onerror = function (ev) {
-      var msg = {
-        'not-allowed': 'Permita o uso do microfone para este app.',
-        'service-not-allowed': 'Reconhecimento de voz indisponível. Use o microfone do teclado.',
-        'network': 'Sem internet para reconhecer voz. Use o microfone do teclado (funciona off-line) ou baixe a voz off-line.',
-        'no-speech': 'Não ouvi nada. Tente de novo.',
-        'language-not-supported': 'Português não disponível no reconhecimento de voz deste aparelho.'
-      }[ev.error] || ('Erro no reconhecimento de voz: ' + ev.error);
-      toast(msg);
-    };
-    rec.onend = function () {
-      reconhecendo = null;
-      $('btnFalar').classList.remove('gravando');
-      if (final.trim()) { $('ouvindo').textContent = '“' + final.trim() + '”'; processarFrase(final.trim()); }
-      else $('ouvindo').hidden = true;
-    };
-    reconhecendo = rec;
-    try { rec.start(); } catch (e) { reconhecendo = null; toast('Não foi possível iniciar o microfone.'); }
+    rec.onerror = function (ev) { encerrarSessao(s, ev.error); };
+    rec.onend = function () { encerrarSessao(s); };
+    try { rec.start(); } catch (e) { encerrarSessao(s); toast('Não foi possível iniciar o microfone. Tente de novo.'); }
   });
 
   // ---------- cupom: OCR ----------
