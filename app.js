@@ -748,6 +748,24 @@
   }
   $('btnNova').addEventListener('click', function () { abrirDlgLoja(true); });
   $('btnLoja').addEventListener('click', function () { abrirDlgLoja(false); });
+  // Limpar tela: apaga itens, cupom e conferência, mas mantém o nome do estabelecimento
+  $('btnLimpar').addEventListener('click', function () {
+    var temDados = estado.lista.length || estado.cupom || estado.texto;
+    if (!temDados) { toast('A tela já está limpa.'); return; }
+    var jaNoHist = lerHistorico().some(function (x) { return x.id === estado.id; });
+    confirmar('Limpar a tela?',
+      'Os itens e o cupom serão apagados. O nome do estabelecimento será mantido.' +
+      (jaNoHist ? ' A compra conferida continua no Histórico.' : ' Esta compra ainda não foi conferida e não ficará no Histórico.'),
+      'Limpar').then(function (ok) {
+      if (!ok) return;
+      estado = novaCompra(estado.loja);
+      $('textoCupom').value = ''; $('miniaturas').innerHTML = ''; $('progresso').hidden = true;
+      $('fNome').value = ''; $('fQtd').value = '1'; $('fPreco').value = ''; $('fFrase').value = '';
+      $('ouvindo').hidden = true; diag('');
+      salvar(); renderLista(); renderCupom(); irPara('lista');
+      toast('Tela limpa.' + (estado.loja ? ' Continuando em ' + estado.loja + '.' : ''));
+    });
+  });
 
   // ---------- tela fixa, sem zoom ----------
   ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (ev) {
