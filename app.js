@@ -133,54 +133,116 @@
       }).catch(function () { $('btnVozOffline').textContent = 'Tentar baixar de novo'; });
     });
   }
-  // Cada toque cria uma sessão nova. Não dependemos do evento "fim" do navegador
-  // (no iPhone ele às vezes não chega a partir da 2ª vez): registramos o produto
-  // quando a pessoa para de falar, quando toca de novo no botão ou após um limite de tempo.
-  var sessao = null;
+  // Reconhecimento de voz.
+  // No iPhone o reconhecimento costuma falhar a partir da 2ª vez. Para contornar:
+  //  - não dependemos do evento de fim (registramos quando a pessoa para de falar);
+  //  - antes de começar, encerramos qualquer escuta anterior e esperamos ela liberar o microfone;
+  //  - alternamos entre reaproveitar o mesmo objeto e criar um novo quando uma tentativa não traz nada;
+  //  - mostramos na tela o que aconteceu, para diagnóstico.
+  var sessao = null, recUnico = null, recAtivo = false, modoNovo = false, falhasSeguidas = 0;
   var MSG_ERRO = {
     'not-allowed': 'Permita o uso do microfone para este app.',
-    'service-not-allowed': 'Reconhecimento de voz indisponível. Use o microfone do teclado.',
-    'network': 'Sem internet para reconhecer voz. Use o microfone do teclado (funciona off-line) ou baixe a voz off-line.',
+    'service-not-allowed': 'O reconhecimento de voz foi bloqueado. No iPhone: Ajustes › Siri › ative “Ditado”. Ou use “Ditar pelo teclado”.',
+    'network': 'Sem internet para reconhecer voz. Use “Ditar pelo teclado”.',
     'no-speech': 'Não ouvi nada. Tente de novo.',
     'audio-capture': 'Não consegui usar o microfone. Feche outros apps que estejam usando o microfone.',
     'language-not-supported': 'Português não disponível no reconhecimento de voz deste aparelho.'
   };
+  function diag(txt) { $('vozDiag').hidden = !txt; $('vozDiag').textContent = txt || ''; }
+  function novoRec() {
+    var r = new SR();
+    r.lang = 'pt-BR'; r.interimResults = true; r.maxAlternatives = 1; r.continuous = false;
+    if (usarLocal) { try { r.processLocally = true; } catch (e) { /* ignora */ } }
+    return r;
+  }
+  function obterRec() {
+    if (modoNovo || !recUnico) recUnico = novoRec();
+    return recUnico;
+  }
+  function liberarMicrofone() {
+    // encerra uma escuta anterior que tenha ficado presa e espera o microfone ser liberado
+    return new Promise(function (ok) {
+      if (!recAtivo || !recUnico) return ok();
+      var r = recUnico, feito = false;
+      var fim = function () { if (!feito) { feito = true; recAtivo = false; ok(); } };
+      r.onend = fim;
+      try { r.abort(); } catch (e) { fim(); }
+      setTimeout(function () { if (!feito) { recUnico = null; fim(); } }, 600);
+    });
+  }
   function encerrarSessao(s, erro) {
     if (!s || s.fim) return;
     s.fim = true;
-    clearTimeout(s.tSilencio); clearTimeout(s.tLimite);
-    try { s.rec.onresult = s.rec.onend = s.rec.onerror = s.rec.onstart = null; s.rec.abort(); } catch (e) { /* ignora */ }
+    clearTimeout(s.tSilencio); clearTimeout(s.tLimite); clearTimeout(s.tInicio);
+    try { s.rec.stop(); } catch (e) { /* ignora */ }
+    // se o navegador não avisar o fim, força a liberação logo depois
+    setTimeout(function () { if (recAtivo && s.rec === recUnico && !sessao) { try { s.rec.abort(); } catch (e) { /* ignora */ } } }, 800);
     if (sessao === s) sessao = null;
     $('btnFalar').classList.remove('gravando');
     var texto = s.texto.trim();
-    if (texto) { $('ouvindo').hidden = false; $('ouvindo').textContent = '“' + texto + '”'; processarFrase(texto); }
-    else { $('ouvindo').hidden = true; if (erro && erro !== 'aborted') toast(MSG_ERRO[erro] || ('Erro no reconhecimento de voz: ' + erro)); }
+    if (texto) {
+      falhasSeguidas = 0; diag('');
+      $('ouvindo').hidden = false; $('ouvindo').textContent = '“' + texto + '”';
+      processarFrase(texto);
+    } else {
+      $('ouvindo').hidden = true;
+      if (!erro || erro === 'aborted' || erro === 'no-speech') {
+        // não veio nada: na próxima tentativa usa a outra estratégia
+        falhasSeguidas++; modoNovo = !modoNovo;
+      }
+      diag('Voz: ' + (s.iniciou ? 'microfone abriu' : 'microfone não abriu') + ', ' + s.nRes + ' resultado(s)' + (erro ? ', erro “' + erro + '”' : '') + '.' +
+        (falhasSeguidas >= 2 ? ' Se continuar, use “Ditar pelo teclado”.' : ''));
+      if (erro && erro !== 'aborted') toast(MSG_ERRO[erro] || ('Erro no reconhecimento de voz: ' + erro));
+      else if (falhasSeguidas >= 2) toast('O reconhecimento de voz não respondeu. Use “Ditar pelo teclado”.', 'Ditar', abrirDitado);
+    }
   }
   $('btnFalar').addEventListener('click', function () {
     if (sessao) { encerrarSessao(sessao); return; }   // 2º toque: termina e registra
     verificarVozLocal();
-    var rec;
-    try { rec = new SR(); } catch (e) { toast('Não foi possível iniciar o microfone.'); return; }
-    rec.lang = 'pt-BR'; rec.interimResults = true; rec.maxAlternatives = 1; rec.continuous = false;
-    if (usarLocal) { try { rec.processLocally = true; } catch (e) { /* ignora */ } }
-    var s = sessao = { rec: rec, texto: '', fim: false };
-    $('btnFalar').classList.add('gravando'); $('ouvindo').hidden = false; $('ouvindo').textContent = 'Ouvindo…';
-    s.tLimite = setTimeout(function () { encerrarSessao(s, 'no-speech'); }, 15000);
-    rec.onresult = function (ev) {
+    var s = sessao = { texto: '', fim: false, iniciou: false, nRes: 0 };
+    $('btnFalar').classList.add('gravando'); $('ouvindo').hidden = false; $('ouvindo').textContent = 'Ouvindo…'; diag('');
+    liberarMicrofone().then(function () {
       if (s.fim) return;
-      // junta todos os resultados (no iPhone eles vêm acumulados e nem sempre marcados como finais)
-      var t = '';
-      for (var i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript + ' ';
-      s.texto = t.replace(/\s+/g, ' ').trim();
-      $('ouvindo').textContent = '“' + s.texto + '”';
-      var ultimoFinal = ev.results.length && ev.results[ev.results.length - 1].isFinal;
-      clearTimeout(s.tSilencio);
-      s.tSilencio = setTimeout(function () { encerrarSessao(s); }, ultimoFinal ? 300 : 1800);
-    };
-    rec.onerror = function (ev) { encerrarSessao(s, ev.error); };
-    rec.onend = function () { encerrarSessao(s); };
-    try { rec.start(); } catch (e) { encerrarSessao(s); toast('Não foi possível iniciar o microfone. Tente de novo.'); }
+      var rec;
+      try { rec = s.rec = obterRec(); } catch (e) { s.rec = {}; encerrarSessao(s, 'indisponivel'); return; }
+      rec.onstart = function () { recAtivo = true; s.iniciou = true; };
+      rec.onaudiostart = function () { recAtivo = true; s.iniciou = true; };
+      rec.onresult = function (ev) {
+        if (s.fim) return;
+        s.nRes++;
+        var t = '';
+        for (var i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript + ' ';
+        s.texto = t.replace(/\s+/g, ' ').trim();
+        $('ouvindo').textContent = '“' + s.texto + '”';
+        var ultimoFinal = ev.results.length && ev.results[ev.results.length - 1].isFinal;
+        clearTimeout(s.tSilencio);
+        s.tSilencio = setTimeout(function () { encerrarSessao(s); }, ultimoFinal ? 300 : 1800);
+      };
+      rec.onerror = function (ev) { if (ev.error !== 'aborted') encerrarSessao(s, ev.error); };
+      rec.onend = function () { recAtivo = false; encerrarSessao(s); };
+      s.tLimite = setTimeout(function () { encerrarSessao(s); }, 15000);
+      // microfone não abriu em 4 s: desiste desta tentativa
+      s.tInicio = setTimeout(function () { if (!s.iniciou && !s.nRes) { recUnico = null; encerrarSessao(s); } }, 4000);
+      try { rec.start(); recAtivo = true; }
+      catch (e) {
+        // objeto preso: cria outro, copia os tratadores e tenta mais uma vez
+        try {
+          var r2 = novoRec();
+          ['onstart', 'onaudiostart', 'onresult', 'onerror', 'onend'].forEach(function (k) { r2[k] = rec[k]; });
+          recUnico = s.rec = r2; r2.start(); recAtivo = true;
+        } catch (e2) { recUnico = null; encerrarSessao(s); toast('Microfone ocupado. Toque de novo.'); }
+      }
+    });
   });
+
+  // Ditado pelo teclado (microfone do teclado do celular): funciona sempre, inclusive sem internet
+  function abrirDitado() {
+    var d = document.querySelector('details.digitar'); d.open = true;
+    $('fFrase').focus();
+    $('fFrase').scrollIntoView({ block: 'center' });
+    toast('Toque no 🎤 do teclado, fale o produto e depois toque em “Ler”.');
+  }
+  $('btnDitar').addEventListener('click', abrirDitado);
 
   // ---------- cupom: OCR ----------
   var workerPromise = null;
