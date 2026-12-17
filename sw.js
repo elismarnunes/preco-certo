@@ -1,5 +1,5 @@
 /* Guarda tudo no aparelho para funcionar sem internet */
-var VERSAO = 'precocerto-v9';
+var VERSAO = 'precocerto-v10';
 var ARQUIVOS = [
   './', 'index.html', 'style.css', 'parser.js', 'app.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',

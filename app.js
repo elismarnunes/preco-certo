@@ -512,7 +512,7 @@
   }
   function itemRes(l, s, det) {
     return '<div class="item-res"><div class="cab"><b>' + esc(l.lista.nome) + '</b>' + s + '</div>' +
-      (l.cupom ? '<div class="cupomdesc">no cupom: ' + esc(l.cupom.desc) + '</div>' : '') +
+      (l.cupom ? '<div class="cupomdesc">no cupom: ' + esc(l.cupom.desc) + (l.pelaValor ? ' · ligado pelo valor, confira' : '') + '</div>' : '') +
       '<div class="det">' + det + '</div><button class="link" type="button" data-vinc="' + l.lista.id + '">' +
       (l.cupom ? 'Não é este item?' : 'Escolher no cupom') + '</button></div>';
   }

@@ -174,6 +174,31 @@
   // linha sem o valor total (OCR perdeu): "1 UN X 2,49"
   var RE_ITEM_SEM_TOTAL = new RegExp('(\\d+(?:[.,]\\d{1,3})?)\\s*(' + UN_CUPOM + ')\\.?\\s*[xX×*]\\s*(\\d+[.,]\\d{2,3})\\s*$', 'i');
 
+  function consistente(m) {
+    var q = num(m[1]), u = num(m[3]), t = num(m[4]);
+    return Math.abs(q * u - t) <= 0.02 + t * 0.002;
+  }
+  // Procura o item na linha. Se qtd × unitário não bater com o total, tenta juntar
+  // números que o OCR separou com espaço ("6 7,98" -> "67,98") até achar uma leitura que feche.
+  function casarItem(l) {
+    var m = l.match(RE_ITEM);
+    if (m && consistente(m)) return m;
+    var re = /(\d) (?=\d)/g, pos = [], x;
+    while ((x = re.exec(l))) pos.push(x.index + 1);
+    for (var i = pos.length - 1; i >= 0; i--) {
+      var l2 = l.slice(0, pos[i]) + l.slice(pos[i] + 1);
+      var m2 = l2.match(RE_ITEM);
+      if (m2 && consistente(m2)) return m2;
+    }
+    // tenta também juntando dois espaços
+    for (i = pos.length - 1; i >= 1; i--) for (var j = i - 1; j >= 0; j--) {
+      var l3 = l.slice(0, pos[j]) + l.slice(pos[j] + 1, pos[i]) + l.slice(pos[i] + 1);
+      var m3 = l3.match(RE_ITEM);
+      if (m3 && consistente(m3)) return m3;
+    }
+    return m;
+  }
+
   function limparLinhaOCR(l) {
     return l
       .replace(/[|\[\]{}"“”'`´]/g, ' ')
@@ -224,7 +249,7 @@
       }
       if (viuTotal) continue;
 
-      var m = l.match(RE_ITEM);
+      var m = casarItem(l);
       if (!m) {
         var m2 = l.match(RE_ITEM_SEM_TOTAL);
         if (m2) { m = [m2[0], m2[1], m2[2], m2[3], String(PC_arredStr(num(m2[1]) * num(m2[3])))]; m.index = m2.index; m.semTotal = true; }
@@ -376,6 +401,30 @@
       if (c.id in par || usadosC[c.k]) return;
       par[c.id] = c.k; usadosC[c.k] = true;
     });
+    // 2ª passada: o OCR pode estragar o nome, mas os valores costumam sair certos.
+    // Liga pelo valor quando preço unitário ou total da prateleira batem com um único item do cupom.
+    var pelaValor = {};
+    for (var rodada = 0; rodada < 2; rodada++) {
+      lista.forEach(function (li) {
+        if (li.id in par) return;
+        var pr = Number(li.preco) || 0, tot = arred((Number(li.qtd) || 0) * pr);
+        var ops = [];
+        itensC.forEach(function (ic, k) {
+          if (usadosC[k]) return;
+          var liq = arred(ic.total - (ic.desconto || 0));
+          var pts = 0;
+          if (pr > 0 && Math.abs(ic.unit - pr) < 0.005) pts += 2;
+          if (tot > 0 && (Math.abs(ic.total - tot) < 0.011 || Math.abs(liq - tot) < 0.011)) pts += 2;
+          if (Math.abs((ic.qtd || 0) - (li.qtd || 0)) < 0.001) pts += 1;
+          pts += semelhanca(li.nome, ic.desc);
+          if (pts >= 2 + (rodada === 0 ? 1 : 0)) ops.push({ k: k, pts: pts });
+        });
+        ops.sort(function (a, b) { return b.pts - a.pts; });
+        if (ops.length === 1 || (ops.length > 1 && ops[0].pts - ops[1].pts >= 1)) {
+          par[li.id] = ops[0].k; usadosC[ops[0].k] = true; pelaValor[li.id] = true;
+        }
+      });
+    }
 
     var totalLista = arred(lista.reduce(function (s, li) { return s + (Number(li.qtd) || 0) * (Number(li.preco) || 0); }, 0));
     var descItens = arred(itensC.reduce(function (s, it) { return s + (Number(it.desconto) || 0); }, 0));
@@ -394,7 +443,7 @@
       var difUnit = arred(unitC - precoP);
       var difUnitEfetivo = arred(unitEfetivo - precoP);
       var r = {
-        lista: li, cupom: ic, idxCupom: k,
+        lista: li, cupom: ic, idxCupom: k, pelaValor: !!pelaValor[li.id],
         totalPrateleira: arred(precoP * qtdP), totalCupom: liquidoC,
         difUnit: difUnit, difUnitEfetivo: difUnitEfetivo, unitEfetivo: arred(unitEfetivo),
         difQtd: Math.round((qtdC - qtdP) * 1000) / 1000
