@@ -43,13 +43,17 @@
   }
 
   // ---------- lista ----------
+  var ultimoAdicionado = null;
+  function avisoAdicionado(it) {
+    toast('Adicionado: ' + it.nome + ' — ' + qtdTxt(it) + ' × ' + precoTxt(it) + ' = ' + PC.brl(it.qtd * it.preco), 'Desfazer', function () {
+      estado.lista = estado.lista.filter(function (x) { return x.id !== it.id; }); salvar(); renderLista();
+    });
+  }
   function adicionar(item, avisar) {
     var novo = { id: novoId(), nome: item.nome, qtd: item.qtd || 1, preco: PC.arred(item.preco), porPeso: !!item.porPeso };
-    estado.lista.unshift(novo);
+    estado.lista.unshift(novo); ultimoAdicionado = novo.id;
     salvar(); renderLista();
-    if (avisar) toast('Adicionado: ' + novo.nome + ' — ' + qtdTxt(novo) + ' × ' + precoTxt(novo) + ' = ' + PC.brl(novo.qtd * novo.preco), 'Desfazer', function () {
-      estado.lista = estado.lista.filter(function (x) { return x.id !== novo.id; }); salvar(); renderLista();
-    });
+    if (avisar) avisoAdicionado(novo);
   }
   function renderLista() {
     var ul = $('lista');
@@ -183,7 +187,11 @@
     if (texto) {
       falhasSeguidas = 0; diag('');
       $('ouvindo').hidden = false; $('ouvindo').textContent = '“' + texto + '”';
+      ultimoAdicionado = null;
       processarFrase(texto);
+      if (IOS) recarregarVoz(null, 900);
+    } else if (IOS && s.iniciou && !s.nRes && (!erro || erro === 'aborted' || erro === 'no-speech')) {
+      recarregarVoz('A voz travou e foi reativada. Toque no microfone e fale de novo.', 0);
     } else {
       $('ouvindo').hidden = true;
       if (!erro || erro === 'aborted' || erro === 'no-speech') {
@@ -196,7 +204,38 @@
       else if (falhasSeguidas >= 2) toast('O reconhecimento de voz não respondeu. Use “Ditar pelo teclado”.', 'Ditar', abrirDitado);
     }
   }
+  // iPhone/Safari: o reconhecimento só funciona uma vez por carregamento da página.
+  // Depois de cada uso, recarregamos a página guardando o que estava na tela.
+  var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var recarregando = false;
+  function recarregarVoz(msg, atraso) {
+    if (recarregando) return;
+    recarregando = true;
+    setTimeout(function () {
+      if (document.querySelector('dialog[open]')) { recarregando = false; return; } // editando: não atrapalha
+      try {
+        sessionStorage.setItem('pc:voz', JSON.stringify({
+          fNome: $('fNome').value, fQtd: $('fQtd').value, fPreco: $('fPreco').value,
+          ouvindo: $('ouvindo').hidden ? '' : $('ouvindo').textContent, msg: msg, ultimo: ultimoAdicionado, y: window.scrollY
+        }));
+      } catch (e) { /* ignora */ }
+      location.reload();
+    }, atraso);
+  }
+  function restaurarAposRecarga() {
+    var d; try { d = JSON.parse(sessionStorage.getItem('pc:voz')); sessionStorage.removeItem('pc:voz'); } catch (e) { d = null; }
+    if (!d) return;
+    $('fNome').value = d.fNome || ''; $('fQtd').value = d.fQtd || '1'; $('fPreco').value = d.fPreco || '';
+    if (d.ouvindo) { $('ouvindo').hidden = false; $('ouvindo').textContent = d.ouvindo; }
+    if (d.y) window.scrollTo(0, d.y);
+    var it = d.ultimo && estado.lista.find(function (x) { return x.id === d.ultimo; });
+    if (it) avisoAdicionado(it);
+    else if (d.msg) toast(d.msg);
+    else if (d.fNome || d.fPreco) toast('Complete o produto e toque em Adicionar.');
+  }
+
   $('btnFalar').addEventListener('click', function () {
+    if (recarregando) return;
     if (sessao) { encerrarSessao(sessao); return; }   // 2º toque: termina e registra
     verificarVozLocal();
     var s = sessao = { texto: '', fim: false, iniciou: false, nRes: 0 };
@@ -523,6 +562,7 @@
   // ---------- início ----------
   $('textoCupom').value = estado.texto || '';
   renderLista(); renderCupom();
+  restaurarAposRecarga();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('SW', e); });
   }
