@@ -163,3 +163,18 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .acoes-topo button { border-radius: 999px; padding: 8px 16px; font: inherit; font-weight: 600; font-size: .95rem; cursor: pointer; }
 .b-nova { background: #fff; color: var(--cor); border: 1.5px solid #fff; }
 .b-limpar { background: rgba(255,255,255,.16); color: #fff; border: 1.5px solid rgba(255,255,255,.6); }
+
+/* botão para reativar o microfone travado (iPhone) */
+.btn-reativar { display: block; width: 100%; margin: 12px 0 4px; padding: 14px 16px; border: 0; border-radius: 14px;
+  background: #d97706; color: #fff; font: inherit; font-size: 1.1rem; font-weight: 700; cursor: pointer;
+  box-shadow: 0 4px 14px rgba(217,119,6,.35); animation: pulsar 1.6s ease-in-out infinite; }
+.btn-reativar:disabled { opacity: .7; animation: none; }
+@keyframes pulsar { 0%,100% { transform: scale(1); } 50% { transform: scale(1.03); } }
+/* o total nunca é cortado: o nome do local é que encolhe */
+.barra-total .loja { flex: 0 1 auto; min-width: 0; }
+.barra-total .loja span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.total-grande { flex: 0 0 auto; white-space: nowrap; }
+.topo { flex-wrap: nowrap; }
+.barra-total { width: 100%; min-width: 0; }
+.acoes-topo button { white-space: nowrap; }
+@media (max-width: 360px) { .acoes-topo { gap: 8px; } .acoes-topo button { padding: 7px 12px; font-size: .86rem; } }

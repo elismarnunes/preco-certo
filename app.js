@@ -208,10 +208,10 @@
       if (IOS) { try { s.rec.abort(); } catch (e) { /* ignora */ } recarregarVoz(null, 1500); }
     } else if (IOS && s.semBip) {
       try { s.rec.abort(); } catch (e) { /* ignora */ }
-      $('ouvindo').hidden = true;
-      recarregarVoz('O microfone não abriu (sem bip). Toque no 🎤 e fale de novo.', 400);
-    } else if (IOS && s.iniciou && !s.nRes && (!erro || erro === 'aborted' || erro === 'no-speech')) {
-      recarregarVoz('A voz travou e foi reativada. Toque no microfone e fale de novo.', 0);
+      mostrarReativar('O microfone não abriu (sem bip).');
+    } else if (IOS && (!erro || erro === 'aborted' || erro === 'no-speech')) {
+      try { s.rec.abort(); } catch (e) { /* ignora */ }
+      mostrarReativar(s.iniciou ? 'O microfone travou.' : 'O microfone não abriu.');
     } else {
       $('ouvindo').hidden = true;
       if (!erro || erro === 'aborted' || erro === 'no-speech') {
@@ -227,7 +227,20 @@
   // iPhone/Safari: o reconhecimento só funciona uma vez por carregamento da página.
   // Depois de cada uso, recarregamos a página guardando o que estava na tela.
   var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  var recarregando = false;
+  var recarregando = false, vozTravada = false;
+  // Microfone travado: em vez de recarregar sozinho, mostra um botão grande para reativar
+  function mostrarReativar(msg) {
+    vozTravada = true;
+    $('ouvindo').hidden = true; diag('');
+    $('btnReativar').hidden = false;
+    $('btnReativar').scrollIntoView({ block: 'center', behavior: 'smooth' });
+    toast(msg + ' Toque em “Reativar microfone”.', 'Reativar', reativarMicrofone);
+  }
+  function reativarMicrofone() {
+    $('btnReativar').disabled = true; $('btnReativar').textContent = 'Reativando…';
+    recarregarVoz('Microfone reativado. Toque no 🎤 e fale.', 0);
+  }
+  $('btnReativar').addEventListener('click', reativarMicrofone);
   function recarregarVoz(msg, atraso) {
     if (recarregando) return;
     recarregando = true;
@@ -256,6 +269,7 @@
 
   $('btnFalar').addEventListener('click', function () {
     if (recarregando) return;
+    if (vozTravada) { reativarMicrofone(); return; }   // travado: o próprio microfone também reativa
     if (sessao) { encerrarSessao(sessao); return; }   // 2º toque: termina e registra
     verificarVozLocal();
     var s = sessao = { texto: '', fim: false, iniciou: false, nRes: 0 };
